@@ -2191,31 +2191,49 @@
         }
       };
 
-      const endpoint = workerUrl
-        ? workerUrl
-        : `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const models = ['gemini-3.8-flash', 'gemini-2.5-flash'];
+let answer = '';
+let lastError = null;
 
-      try {
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
+for (const modelName of models) {
+  const endpoint = workerUrl
+    ? workerUrl
+    : `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData?.error?.message || `HTTP ${response.status}`);
-        }
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
 
-        const data = await response.json();
-        const answer = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!answer) throw new Error('Пустой ответ от языковой модели.');
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      const msg = errData?.error?.message || `HTTP ${response.status}`;
+      const isOverloaded = response.status === 503 || response.status === 429 || /high demand|overloaded|unavailable/i.test(msg);
+      lastError = new Error(msg);
+      if (isOverloaded && !workerUrl) continue;
+      throw lastError;
+    }
 
-        loadingBubble.textContent = answer;
-      } catch (err) {
-        loadingBubble.className = 'mr-4 bg-rose-950/60 border border-rose-500/40 rounded-2xl p-3 text-xs sm:text-sm text-rose-200 leading-relaxed';
-        loadingBubble.textContent = `Ошибка запроса к Gemini API: ${err.message}. Проверьте корректность API-ключа и подключение к интернету.`;
-      }
+    const data = await response.json();
+    answer = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!answer) throw new Error('Пустой ответ от языковой модели.');
+    lastError = null;
+    break;
+  } catch (err) {
+    lastError = err;
+  }
+}
+
+if (!answer) {
+  loadingBubble.className = 'mr-4 bg-rose-950/60 border border-rose-500/40 rounded-2xl p-3 text-xs sm:text-sm text-rose-200 leading-relaxed';
+  loadingBubble.textContent = `Ошибка запроса к Gemini API: ${lastError ? lastError.message : 'Неизвестная ошибка'}. Проверьте корректность API-ключа и подключение к интернету.`;
+  return;
+}
+
+loadingBubble.textContent = answer;
+
     }
 
     /**
