@@ -1,0 +1,2488 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Chess Coach" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Chess Coach — Личный шахматный тренер</title>
+
+  <!-- Динамическая иконка Apple Touch и Manifest для установки PWA на iPhone -->
+  <link id="apple-touch-icon" rel="apple-touch-icon" href="" />
+  <link id="pwa-manifest" rel="manifest" href="" />
+
+  <!-- Шрифт Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            boardLight: '#edeed1',
+            boardDark: '#779952',
+            boardLightWarm: '#f0d9b5',
+            boardDarkWarm: '#b58863',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Настоящая библиотека chess.js (v0.10.3 для максимальной стабильности и полного API PGN) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+
+  <style>
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #0b1120;
+      color: #f1f5f9;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior-y: none;
+      min-height: 100dvh;
+    }
+
+    /* Доступная кнопка выбора файла для iOS Safari (без display:none) */
+    .ios-file-wrapper {
+      position: relative;
+      overflow: hidden;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ios-file-wrapper input[type="file"] {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0.001;
+      cursor: pointer;
+      z-index: 10;
+      font-size: 16px; /* Предотвращает авто-зум в iOS Safari */
+    }
+
+    /* Шахматная доска */
+    .chess-board-container {
+      aspect-ratio: 1 / 1;
+      width: 100%;
+      max-width: 540px;
+      position: relative;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      width: 100%;
+      height: 100%;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 20px 35px -10px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    .square {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+
+    .square.light { background-color: #f0d9b5; }
+    .square.dark { background-color: #b58863; }
+
+    /* Подсветка последнего хода */
+    .square.light.last-move { background-color: #cdd26a; }
+    .square.dark.last-move { background-color: #aaa23a; }
+
+    /* Подсветка выбранной клетки */
+    .square.selected {
+      background-color: rgba(56, 189, 248, 0.65) !important;
+    }
+
+    /* Подсветка шаха */
+    .square.in-check {
+      background: radial-gradient(circle, rgba(239,68,68,0.95) 0%, rgba(220,38,38,0.75) 55%, rgba(185,28,28,0.2) 100%) !important;
+    }
+
+    /* Индикатор легального хода */
+    .legal-dot {
+      width: 30%;
+      height: 30%;
+      border-radius: 9999px;
+      background-color: rgba(15, 23, 42, 0.28);
+      pointer-events: none;
+    }
+
+    .legal-capture {
+      position: absolute;
+      inset: 6%;
+      border-radius: 9999px;
+      border: 4px solid rgba(15, 23, 42, 0.32);
+      pointer-events: none;
+    }
+
+    .piece-svg {
+      width: 84%;
+      height: 84%;
+      pointer-events: none;
+      filter: drop-shadow(0 2px 3px rgba(0,0,0,0.35));
+      transition: transform 0.1s ease;
+    }
+
+    .square:active .piece-svg {
+      transform: scale(1.08);
+    }
+
+    /* Кастомный скроллбар */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.5);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.7);
+    }
+
+    /* Нижняя панель навигации на мобильных с учетом Safe Area iPhone */
+    .mobile-nav {
+      padding-bottom: calc(8px + var(--safe-bottom));
+    }
+
+    .app-header {
+      padding-top: calc(10px + var(--safe-top));
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 flex flex-col min-h-dvh">
+
+  <!-- ВЕРХНЯЯ ПАНЕЛЬ (HEADER) -->
+  <header class="app-header sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-3 sm:px-6 pb-2.5">
+    <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
+      <!-- Логотип и статус движка -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950/50 shrink-0">
+          <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M19 22H5v-2h14v2M17.16 8.26A8.94 8.94 0 0 0 18 4.5V3h-2v1.5c0 1.48-.53 2.84-1.41 3.9L12 11.45 9.41 8.4A5.97 5.97 0 0 1 8 4.5V3H6v1.5c0 1.37.31 2.66.84 3.76L9.5 11.4 7 18h10l-2.5-6.6 2.66-3.14Z"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-base sm:text-lg tracking-tight text-white truncate">Chess Coach</h1>
+            <span id="engine-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+              <span id="engine-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+              <span id="engine-status-text">Stockfish...</span>
+            </span>
+          </div>
+          <p id="game-subtitle" class="text-xs text-slate-400 truncate">Готов к анализу партии</p>
+        </div>
+      </div>
+
+      <!-- Кнопки действий в шапке -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="btn-install-pwa" class="hidden items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-medium min-h-[40px] transition">
+          <span>На экран</span>
+        </button>
+        <button id="btn-open-settings" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm font-medium min-h-[42px] transition" title="Настройки движка и ИИ">
+          <svg class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span class="hidden sm:inline">Настройки</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- УВЕДОМЛЕНИЕ / TOAST -->
+  <div id="toast-container" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+  <!-- ОСНОВНОЙ КОНТЕНТ -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3 pb-24 lg:pb-8">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+
+      <!-- ЛЕВАЯ КОЛОНКА: ШАХМАТНАЯ ДОСКА, EVAL BAR И УПРАВЛЕНИЕ -->
+      <section class="lg:col-span-6 xl:col-span-5 flex flex-col items-center gap-3">
+        
+        <!-- Верхняя плашка игрока (Чёрные по умолчанию) -->
+        <div class="w-full max-w-[540px] flex items-center justify-between bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="top-player-color" class="w-3.5 h-3.5 rounded-sm bg-slate-800 border border-slate-500 shrink-0"></span>
+            <span id="top-player-name" class="text-sm font-semibold text-slate-200 truncate">Чёрные</span>
+            <span id="top-player-elo" class="text-xs text-slate-400 font-mono"></span>
+          </div>
+          <div id="top-captured" class="text-xs text-slate-400 font-mono truncate"></div>
+        </div>
+
+        <!-- Контейнер: Полоса оценки + Доска + SVG стрелка -->
+        <div class="w-full max-w-[540px] flex items-stretch gap-2">
+          <!-- Вертикальный Eval Bar -->
+          <div class="w-6 sm:w-7 rounded-xl bg-slate-800 border border-slate-700 overflow-hidden flex flex-col justify-between relative shrink-0 shadow-inner" title="Оценка позиции Stockfish">
+            <div id="eval-bar-black" class="w-full bg-slate-900 transition-all duration-300 ease-out" style="height: 50%;"></div>
+            <div id="eval-bar-white" class="w-full bg-slate-100 transition-all duration-300 ease-out flex-1"></div>
+            <span id="eval-bar-text" class="absolute inset-x-0 top-1.5 text-center text-[9px] font-mono font-bold text-slate-300 mix-blend-difference select-none">0.0</span>
+          </div>
+
+          <!-- Сама шахматная доска -->
+          <div class="chess-board-container flex-1" id="board-wrapper">
+            <div id="chess-board" class="board-grid"></div>
+            <!-- SVG слой для стрелок лучшего хода -->
+            <svg id="board-arrows" class="absolute inset-0 w-full h-full pointer-events-none z-20" viewBox="0 0 800 800"></svg>
+          </div>
+        </div>
+
+        <!-- Нижняя плашка игрока (Белые по умолчанию) -->
+        <div class="w-full max-w-[540px] flex items-center justify-between bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="bottom-player-color" class="w-3.5 h-3.5 rounded-sm bg-white border border-slate-400 shrink-0"></span>
+            <span id="bottom-player-name" class="text-sm font-semibold text-slate-200 truncate">Белые</span>
+            <span id="bottom-player-elo" class="text-xs text-slate-400 font-mono"></span>
+          </div>
+          <div id="bottom-captured" class="text-xs text-slate-400 font-mono truncate"></div>
+        </div>
+
+        <!-- Навигация по ходам и быстрые действия (крупные кнопки для iPhone >= 44px) -->
+        <div class="w-full max-w-[540px] grid grid-cols-6 gap-1.5">
+          <button id="btn-first" class="min-h-[46px] rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 flex items-center justify-center text-slate-200 transition" title="В начало партии">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"/></svg>
+          </button>
+          <button id="btn-prev" class="min-h-[46px] rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 flex items-center justify-center text-slate-200 transition" title="Предыдущий ход">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+          </button>
+          <button id="btn-next" class="min-h-[46px] rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 flex items-center justify-center text-slate-200 transition" title="Следующий ход">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button id="btn-last" class="min-h-[46px] rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 flex items-center justify-center text-slate-200 transition" title="В конец партии">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7"/></svg>
+          </button>
+          <button id="btn-flip" class="min-h-[46px] rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 flex items-center justify-center text-slate-200 transition" title="Перевернуть доску">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/></svg>
+          </button>
+          <button id="btn-best-move" class="min-h-[46px] rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 active:bg-emerald-600/40 border border-emerald-500/40 flex items-center justify-center text-emerald-300 transition" title="Показать лучший ход">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+          </button>
+        </div>
+
+        <!-- Живая панель расчёта Stockfish для текущей позиции -->
+        <div class="w-full max-w-[540px] bg-slate-900 border border-slate-800 rounded-2xl p-3 shadow-lg">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <div class="flex items-center gap-2">
+              <span id="sf-eval-pill" class="px-2.5 py-1 rounded-lg font-mono text-xs sm:text-sm font-bold bg-slate-800 text-emerald-400 border border-slate-700">
+                0.00
+              </span>
+              <span id="sf-best-move-label" class="text-xs sm:text-sm font-semibold text-slate-200">
+                Лучший ход: <span class="text-emerald-400 font-mono">—</span>
+              </span>
+            </div>
+            <span id="sf-depth-label" class="text-[11px] font-mono text-slate-400">Глубина: 0</span>
+          </div>
+          <div id="sf-pv-line" class="text-xs font-mono text-slate-300 bg-slate-950/70 rounded-xl px-2.5 py-2 border border-slate-800/80 overflow-x-auto whitespace-nowrap">
+            Ожидание расчёта позиции...
+          </div>
+        </div>
+
+        <!-- Главная кнопка «Анализировать всю партию» и прогресс-бар -->
+        <div class="w-full max-w-[540px] flex flex-col gap-2">
+          <div class="flex gap-2">
+            <button id="btn-analyze-all" class="flex-1 min-h-[48px] rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.99] text-white font-semibold text-sm sm:text-base shadow-lg shadow-emerald-950/50 flex items-center justify-center gap-2 transition">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+              <span>Анализировать всю партию</span>
+            </button>
+            <button id="btn-cancel-analysis" class="hidden min-h-[48px] px-4 rounded-2xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 font-semibold text-sm transition">
+              Стоп
+            </button>
+          </div>
+
+          <!-- Прогресс-бар полного анализа -->
+          <div id="analysis-progress-box" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-3">
+            <div class="flex justify-between text-xs text-slate-300 mb-1.5">
+              <span id="analysis-progress-text">Анализ ходов...</span>
+              <span id="analysis-progress-pct" class="font-mono font-bold text-emerald-400">0%</span>
+            </div>
+            <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+              <div id="analysis-progress-bar" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-200" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ПРАВАЯ КОЛОНКА: ВКЛАДКИ (ХОДЫ, РАЗБОР ТРЕНЕРА, ЧАТ С ИИ, ЗАГРУЗКА PGN) -->
+      <section class="lg:col-span-6 xl:col-span-7 flex flex-col gap-3">
+        
+        <!-- Десктопные переключатели вкладок -->
+        <div class="hidden lg:grid grid-cols-4 gap-1.5 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
+          <button data-tab="moves" class="tab-btn active-tab py-2.5 px-3 rounded-xl text-sm font-semibold bg-slate-800 text-white shadow transition">
+            Ходы и Оценки
+          </button>
+          <button data-tab="coach" class="tab-btn py-2.5 px-3 rounded-xl text-sm font-semibold text-slate-400 hover:text-slate-200 transition">
+            Разбор тренера
+          </button>
+          <button data-tab="chat" class="tab-btn py-2.5 px-3 rounded-xl text-sm font-semibold text-slate-400 hover:text-slate-200 transition">
+            Чат с тренером
+          </button>
+          <button data-tab="pgn" class="tab-btn py-2.5 px-3 rounded-xl text-sm font-semibold text-slate-400 hover:text-slate-200 transition">
+            Загрузка PGN
+          </button>
+        </div>
+
+        <!-- ВКЛАДКА 1: ХОДЫ И СВОДКА ПАРТИИ -->
+        <div id="panel-moves" class="tab-panel flex flex-col gap-3">
+          <!-- Сводка точности и ошибок (появляется после анализа) -->
+          <div id="summary-card" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+            <div class="flex items-center justify-between mb-2.5">
+              <h2 class="text-sm font-bold text-white">Сводка анализа партии</h2>
+              <span id="summary-side-badge" class="text-xs px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700">Обе стороны</span>
+            </div>
+            <div class="grid grid-cols-5 gap-1.5 text-center">
+              <div class="bg-slate-950/70 rounded-xl p-2 border border-emerald-500/20">
+                <div id="stat-best" class="text-base font-bold text-emerald-400 font-mono">0</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Лучшие</div>
+              </div>
+              <div class="bg-slate-950/70 rounded-xl p-2 border border-sky-500/20">
+                <div id="stat-good" class="text-base font-bold text-sky-400 font-mono">0</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Хорошие</div>
+              </div>
+              <div class="bg-slate-950/70 rounded-xl p-2 border border-amber-500/20">
+                <div id="stat-inacc" class="text-base font-bold text-amber-400 font-mono">0</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Неточн.</div>
+              </div>
+              <div class="bg-slate-950/70 rounded-xl p-2 border border-orange-500/20">
+                <div id="stat-mistake" class="text-base font-bold text-orange-400 font-mono">0</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Ошибки</div>
+              </div>
+              <div class="bg-slate-950/70 rounded-xl p-2 border border-rose-500/20">
+                <div id="stat-blunder" class="text-base font-bold text-rose-400 font-mono">0</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Зевки</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Список ходов партии -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold text-slate-200">Список ходов партии</h2>
+              <button id="btn-reset-board" class="text-xs text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg bg-slate-800/80 transition">
+                Новая / Сброс
+              </button>
+            </div>
+            <div id="moves-list" class="max-h-[340px] lg:max-h-[430px] overflow-y-auto divide-y divide-slate-800/60 pr-1">
+              <div class="py-8 text-center text-sm text-slate-400">
+                Сделайте ход на доске или загрузите PGN-партию во вкладке «Загрузка PGN».
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ВКЛАДКА 2: ПОДРОБНЫЙ РАЗБОР ТРЕНЕРА (6 ПУНКТОВ + СТРАТЕГИЯ) -->
+        <div id="panel-coach" class="tab-panel hidden flex flex-col gap-3">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <span id="coach-move-badge" class="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 mb-1">
+                  Начальная позиция
+                </span>
+                <h2 id="coach-move-title" class="text-base sm:text-lg font-bold text-white">
+                  Выберите ход для разбора
+                </h2>
+              </div>
+              <button id="btn-ask-ai-about-move" class="shrink-0 px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold min-h-[42px] transition">
+                Спросить ИИ
+              </button>
+            </div>
+
+            <!-- Блок объяснения по 6 пунктам -->
+            <div id="coach-explanation-content" class="text-sm text-slate-300 leading-relaxed space-y-3">
+              <p class="text-slate-400">
+                Нажмите «Анализировать всю партию» или кликните по любому ходу в списке. Тренер разберёт тактику, расчёты Stockfish и позиционные факторы.
+              </p>
+            </div>
+
+            <!-- Стратегический профиль позиции -->
+            <div class="border-t border-slate-800 pt-3">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Стратегическая оценка позиции</h3>
+              <div id="strategic-factors" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <!-- Заполняется динамически -->
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ВКЛАДКА 3: ЧАТ С ШАХМАТНЫМ ТРЕНЕРОМ (GEMINI API) -->
+        <div id="panel-chat" class="tab-panel hidden flex flex-col gap-3">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-col h-[480px] lg:h-[540px]">
+            <!-- Статус API -->
+            <div class="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800">
+              <div class="flex items-center gap-2 min-w-0">
+                <span id="ai-status-dot" class="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
+                <span id="ai-status-label" class="text-xs font-medium text-slate-300 truncate">Gemini API не подключён</span>
+              </div>
+              <button id="btn-chat-open-settings" class="text-xs font-semibold text-indigo-400 hover:text-indigo-300 px-2.5 py-1.5 rounded-lg bg-indigo-950/50 border border-indigo-500/30 shrink-0">
+                Подключить API
+              </button>
+            </div>
+
+            <!-- История сообщений -->
+            <div id="chat-messages" class="flex-1 overflow-y-auto space-y-3 pr-1 mb-2.5">
+              <div class="bg-slate-800/80 border border-slate-700/70 rounded-2xl p-3 text-sm text-slate-200 leading-relaxed">
+                Привет! Я твой шахматный тренер. Выбери любую позицию на доске и задай вопрос — я учту точный расчёт Stockfish, оценку и структуру позиции.
+              </div>
+            </div>
+
+            <!-- Быстрые вопросы -->
+            <div class="flex gap-1.5 overflow-x-auto pb-2 mb-1.5 no-scrollbar">
+              <button class="quick-prompt shrink-0 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition">
+                Почему мой ход был ошибкой?
+              </button>
+              <button class="quick-prompt shrink-0 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition">
+                Какой план мне выбрать?
+              </button>
+              <button class="quick-prompt shrink-0 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition">
+                Какие слабости в позиции?
+              </button>
+              <button class="quick-prompt shrink-0 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition">
+                Объясни позицию как тренер
+              </button>
+            </div>
+
+            <!-- Поле ввода сообщения -->
+            <form id="chat-form" class="flex gap-2">
+              <input id="chat-input" type="text" placeholder="Задайте вопрос по текущей позиции..." class="flex-1 min-h-[44px] rounded-xl bg-slate-950 border border-slate-700 px-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+              <button type="submit" id="btn-send-chat" class="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- ВКЛАДКА 4: ЗАГРУЗКА PGN (ОСОБАЯ ОПТИМИЗАЦИЯ ПОД iOS SAFARI) -->
+        <div id="panel-pgn" class="tab-panel hidden flex flex-col gap-3">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3.5">
+            <div>
+              <h2 class="text-base font-bold text-white mb-1">Загрузка партии (PGN)</h2>
+              <p class="text-xs text-slate-400">Поддерживаются файлы .pgn и .txt с iPhone или компьютера, а также файлы с несколькими партиями.</p>
+            </div>
+
+            <!-- Кнопка выбора файла, оптимизированная для iOS Safari -->
+            <div class="flex flex-col gap-2">
+              <div class="ios-file-wrapper w-full min-h-[50px] rounded-2xl bg-slate-800 hover:bg-slate-750 border-2 border-dashed border-emerald-500/50 text-emerald-300 font-semibold text-sm px-4 transition">
+                <input id="pgn-file-input" type="file" accept=".pgn,.txt,text/plain,application/x-chess-pgn" />
+                <div class="flex items-center gap-2 pointer-events-none">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                  <span>Выбрать PGN-файл с устройства</span>
+                </div>
+              </div>
+
+              <!-- Информация о выбранном файле -->
+              <div id="file-info-box" class="hidden bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <span id="file-name-display" class="text-slate-200 font-medium truncate"></span>
+                <span id="file-status-display" class="text-emerald-400 font-semibold shrink-0"></span>
+              </div>
+            </div>
+
+            <!-- Выбор стороны для анализа -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs font-medium text-slate-400 mb-1">Чьи ходы разбирать:</label>
+                <select id="player-side-select" class="w-full min-h-[44px] rounded-xl bg-slate-950 border border-slate-700 px-3 text-sm text-white focus:outline-none focus:border-emerald-500">
+                  <option value="both">Обе стороны (Белые и Чёрные)</option>
+                  <option value="w">Только Белые</option>
+                  <option value="b">Только Чёрные</option>
+                </select>
+              </div>
+
+              <!-- Выбор партии, если в PGN-файле их несколько -->
+              <div id="multi-game-wrapper" class="hidden">
+                <label class="block text-xs font-medium text-slate-400 mb-1">Партия в файле (<span id="multi-game-count">0</span>):</label>
+                <select id="multi-game-select" class="w-full min-h-[44px] rounded-xl bg-slate-950 border border-slate-700 px-3 text-sm text-white focus:outline-none focus:border-emerald-500"></select>
+              </div>
+            </div>
+
+            <!-- Поле ручной вставки PGN -->
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label for="pgn-textarea" class="text-xs font-medium text-slate-400">Или вставьте текст PGN вручную:</label>
+                <button id="btn-clear-pgn" class="text-xs text-slate-400 hover:text-rose-400">Очистить</button>
+              </div>
+              <textarea id="pgn-textarea" rows="5" placeholder='[Event "Партия"]&#10;[White "Игрок 1"]&#10;[Black "Игрок 2"]&#10;&#10;1. e4 e5 2. Nf3 Nc6 3. Bb5 a6...' class="w-full rounded-xl bg-slate-950 border border-slate-700 p-3 font-mono text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500"></textarea>
+            </div>
+
+            <!-- Сообщение об ошибке разбора PGN -->
+            <div id="pgn-error-box" class="hidden rounded-xl bg-rose-950/70 border border-rose-500/40 p-3 text-xs text-rose-200"></div>
+
+            <!-- Кнопка загрузки PGN + Примеры партий -->
+            <div class="flex flex-col sm:flex-row gap-2">
+              <button id="btn-load-pgn" class="flex-1 min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition">
+                Загрузить партию на доску
+              </button>
+              <button id="btn-load-sample-1" class="min-h-[46px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
+                Пример: Ошибки в дебюте
+              </button>
+              <button id="btn-load-sample-2" class="min-h-[46px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
+                Пример: Оперная партия
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </section>
+    </div>
+  </main>
+
+  <!-- НИЖНЯЯ НАВИГАЦИЯ ДЛЯ МОБИЛЬНЫХ УСТРОЙСТВ (iPhone 17 Pro) -->
+  <nav class="mobile-nav lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-2 pt-1.5">
+    <div class="grid grid-cols-4 gap-1 max-w-lg mx-auto">
+      <button data-tab="moves" class="mob-tab-btn active-mob-tab flex flex-col items-center justify-center py-1.5 rounded-xl text-emerald-400">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span class="text-[11px] font-semibold">Ходы</span>
+      </button>
+      <button data-tab="coach" class="mob-tab-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+        <span class="text-[11px] font-semibold">Тренер</span>
+      </button>
+      <button data-tab="chat" class="mob-tab-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
+        <span class="text-[11px] font-semibold">Чат ИИ</span>
+      </button>
+      <button data-tab="pgn" class="mob-tab-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+        <span class="text-[11px] font-semibold">PGN</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- МОДАЛЬНОЕ ОКНО НАСТРОЕК (STOCKFISH + GEMINI API + PWA) -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90dvh] overflow-y-auto shadow-2xl">
+      <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
+        <h2 class="text-lg font-bold text-white">Настройки Chess Coach</h2>
+        <button id="btn-close-settings" class="w-10 h-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">✕</button>
+      </div>
+
+      <div class="space-y-4 text-sm">
+        <!-- Настройки движка Stockfish -->
+        <div class="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+          <h3 class="font-bold text-emerald-400 text-xs uppercase tracking-wider">Шахматный движок Stockfish</h3>
+          
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300">Глубина анализа (Depth):</span>
+              <span id="setting-depth-val" class="font-mono font-bold text-emerald-400">14</span>
+            </div>
+            <input id="setting-depth" type="range" min="8" max="20" value="14" class="w-full accent-emerald-500 h-2 bg-slate-800 rounded-lg cursor-pointer" />
+            <p class="text-[11px] text-slate-500 mt-1">Для iPhone рекомендуется 12–15 (быстрый и точный расчёт).</p>
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300">Макс. время на позицию (мс):</span>
+              <span id="setting-movetime-val" class="font-mono font-bold text-emerald-400">450 мс</span>
+            </div>
+            <input id="setting-movetime" type="range" min="150" max="2500" step="50" value="450" class="w-full accent-emerald-500 h-2 bg-slate-800 rounded-lg cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Настройки Gemini API -->
+        <div class="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+          <h3 class="font-bold text-indigo-400 text-xs uppercase tracking-wider">Подключение ИИ-тренера (Gemini API)</h3>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Ключ сохраняется <strong>только локально в вашем браузере</strong> (localStorage) и никогда не публикуется в коде. Вы можете получить бесплатный ключ в Google AI Studio или указать URL своего прокси (Cloudflare Worker).
+          </p>
+
+          <div>
+            <label class="block text-xs text-slate-300 mb-1">Gemini API Key (бесплатный лимит):</label>
+            <input id="setting-gemini-key" type="password" placeholder="AIzaSy..." class="w-full min-h-[44px] rounded-xl bg-slate-900 border border-slate-700 px-3 text-xs font-mono text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-300 mb-1">Опционально: URL Cloudflare Worker прокси:</label>
+            <input id="setting-worker-url" type="url" placeholder="https://your-worker.workers.dev" class="w-full min-h-[44px] rounded-xl bg-slate-900 border border-slate-700 px-3 text-xs font-mono text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+        </div>
+
+        <!-- Инструкция установки PWA на iPhone -->
+        <div class="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 space-y-1.5">
+          <h3 class="font-bold text-slate-200 text-xs uppercase tracking-wider">Установка на экран iPhone (PWA)</h3>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            В Safari нажмите кнопку <strong>«Поделиться»</strong> (квадрат со стрелкой вверх) → выберите <strong>«На экран „Домой“»</strong>. Приложение будет запускаться на весь экран без рамок браузера.
+          </p>
+        </div>
+
+        <button id="btn-save-settings" class="w-full min-h-[48px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition">
+          Сохранить настройки
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ВЫБОРА ПРЕВРАЩЕНИЯ ПЕШКИ -->
+  <div id="promotion-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-4 w-full max-w-xs text-center">
+      <h3 class="text-sm font-bold text-white mb-3">Выберите фигуру для превращения</h3>
+      <div class="grid grid-cols-4 gap-2" id="promotion-choices"></div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * 1. ИНИЦИАЛИЗАЦИЯ PWA (ДИНАМИЧЕСКИЙ MANIFEST И ИКОНКА ДЛЯ iOS SAFARI)
+     * =========================================================================
+     */
+    (function setupPWA() {
+      const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+        <defs>
+          <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#10b981"/>
+            <stop offset="100%" stop-color="#0f766e"/>
+          </linearGradient>
+        </defs>
+        <rect width="512" height="512" rx="112" fill="url(#g)"/>
+        <path fill="#ffffff" d="M368 416H144v-36h224v36zm-28-238c11-17 17-37 17-58V96h-36v24c0 24-9 47-24 65l-41 49-41-49c-15-18-24-41-24-65V96h-36v24c0 21 6 41 17 58l42 50-40 116h160l-40-116 42-50z"/>
+      </svg>`;
+      const iconDataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgIcon);
+      document.getElementById('apple-touch-icon').setAttribute('href', iconDataUrl);
+
+      const manifest = {
+        name: 'Chess Coach — Личный шахматный тренер',
+        short_name: 'Chess Coach',
+        description: 'Анализ шахматных партий со Stockfish и ИИ-тренером',
+        start_url: './',
+        display: 'standalone',
+        background_color: '#0b1120',
+        theme_color: '#0f172a',
+        icons: [
+          { src: iconDataUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }
+        ]
+      };
+      const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+      document.getElementById('pwa-manifest').setAttribute('href', URL.createObjectURL(manifestBlob));
+    })();
+
+    /**
+     * =========================================================================
+     * 2. ВЕКТОРНЫЕ ФИГУРЫ (СТАНДАРТ CBURNETT ДЛЯ ЧЁТКОСТИ НА RETINA / iPHONE)
+     * =========================================================================
+     */
+    const PIECE_SVGS = {
+      wP: `<svg viewBox="0 0 45 45" class="piece-svg"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#fff" stroke="#111827" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+      wR: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#fff" stroke="#111827" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5" stroke-linecap="butt"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/><path d="M11 14h23" fill="none" stroke-linejoin="miter"/></g></svg>`,
+      wN: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="none" stroke="#111827" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="#fff"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" fill="#fff"/><path d="M9.5 25.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0z" fill="#111827"/><path d="M14.933 15.75a.5 1.5 30 1 1-.866-.5.5 1.5 30 1 1 .866.5z" fill="#111827"/></g></svg>`,
+      wB: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="none" stroke="#111827" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g fill="#fff" stroke-linecap="butt"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><path d="M25 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke-linejoin="miter"/></g></svg>`,
+      wQ: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#fff" stroke="#111827" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM24.5 7.5a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM41 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM16 8.5a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM33 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0z"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z" stroke-linecap="butt"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" stroke-linecap="butt"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none"/></g></svg>`,
+      wK: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="none" stroke="#111827" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" stroke-linejoin="miter"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#fff" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#fff"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0"/></g></svg>`,
+      bP: `<svg viewBox="0 0 45 45" class="piece-svg"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#1e293b" stroke="#020617" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+      bR: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#1e293b" stroke="#020617" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12.5 32l1.5-2.5h17l1.5 2.5h-20zM12 36v-4h21v4H12z" stroke-linecap="butt"/><path d="M14 29.5v-13h17v13H14z" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M14 16.5L11 14h23l-3 2.5H14zM11 14V9h4v2h5V9h5v2h5V9h4v5H11z" stroke-linecap="butt"/><path d="M12 35.5h21M13 31.5h19M14 29.5h17M14 16.5h17M11 14h23" fill="none" stroke="#cbd5e1" stroke-width="1.2" stroke-linejoin="miter"/></g></svg>`,
+      bN: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="none" stroke="#020617" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="#1e293b"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" fill="#1e293b"/><path d="M9.5 25.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0z" fill="#f8fafc" stroke="#f8fafc"/><path d="M14.933 15.75a.5 1.5 30 1 1-.866-.5.5 1.5 30 1 1 .866.5z" fill="#f8fafc" stroke="#f8fafc"/><path d="M24.55 10.4l-.45 1.45.5.15c3.15 1 5.65 2.49 7.9 6.75S35.75 29.06 35.25 39l-.05.5h2.25l.05-.5c.5-10.06-.88-16.85-3.25-21.34-2.37-4.49-5.79-6.64-9.19-7.16l-.51-.1z" fill="#cbd5e1" stroke="none"/></g></svg>`,
+      bB: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="none" stroke="#020617" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g fill="#1e293b" stroke-linecap="butt"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><path d="M25 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke="#cbd5e1" stroke-linejoin="miter"/></g></svg>`,
+      bQ: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#1e293b" stroke="#020617" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g stroke="none"><circle cx="6" cy="12" r="2.75"/><circle cx="14" cy="9" r="2.75"/><circle cx="22.5" cy="8" r="2.75"/><circle cx="31" cy="9" r="2.75"/><circle cx="39" cy="12" r="2.75"/></g><path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z" stroke-linecap="butt"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" stroke-linecap="butt"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="#cbd5e1" stroke-width="1.2"/></g></svg>`,
+      bK: `<svg viewBox="0 0 45 45" class="piece-svg"><g fill="none" stroke="#020617" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6" stroke-linejoin="miter"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#1e293b" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#1e293b"/><path d="M20 8h5" stroke-linejoin="miter"/><path d="M32 29.5s8.5-4 6.03-9.65C34.15 14 25 18 22.5 24.5l.01 2.1-.01-2.1C20 18 9.906 14 6.997 19.85c-2.497 5.65 4.853 9 4.853 9M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" stroke="#cbd5e1" stroke-width="1.2"/></g></svg>`
+    };
+
+    /**
+     * =========================================================================
+     * 3. ГЛОБАЛЬНОЕ СОСТОЯНИЕ ПРИЛОЖЕНИЯ
+     * =========================================================================
+     */
+    const STATE = {
+      game: new Chess(),
+      history: [],        // Массив объектов ходов: { san, sanRu, from, to, color, piece, captured, flags, fenBefore, fenAfter, comment, evalBefore, evalAfter, bestMoveUci, bestMoveRu, pvRu, classification, coachReport }
+      currentPly: 0,      // 0 = начальная позиция, 1..N = номер полухода
+      flipped: false,
+      selectedSquare: null,
+      legalTargets: [],
+      showBestArrow: true,
+      currentBestMoveUci: null,
+      playerSide: 'both', // 'both' | 'w' | 'b'
+      parsedGames: [],    // Если в PGN загружено несколько партий
+      headers: { White: 'Белые', Black: 'Чёрные', Event: 'Анализ партии', WhiteElo: '', BlackElo: '' },
+      isAnalyzingAll: false,
+      cancelAnalysisFlag: false,
+      settings: {
+        depth: 14,
+        movetime: 450,
+        geminiKey: '',
+        workerUrl: ''
+      },
+      chatHistory: []
+    };
+
+    /**
+     * =========================================================================
+     * 4. УТИЛИТЫ НОТАЦИИ (ПЕРЕВОД SAN И UCI В РУССКУЮ ШАХМАТНУЮ НОТАЦИЮ)
+     * =========================================================================
+     */
+    const PIECE_RU_MAP = { K: 'Кр', Q: 'Ф', R: 'Л', B: 'С', N: 'К' };
+    const PIECE_NAMES_RU = {
+      p: 'пешку', n: 'коня', b: 'слона', r: 'ладью', q: 'ферзя', k: 'короля'
+    };
+    const PIECE_NOMINATIVE_RU = {
+      p: 'Пешка', n: 'Конь', b: 'Слон', r: 'Ладья', q: 'Ферзь', k: 'Король'
+    };
+
+    function sanToRussian(san) {
+      if (!san) return '';
+      if (san.startsWith('O-O-O')) return san.replace('O-O-O', '0-0-0');
+      if (san.startsWith('O-O')) return san.replace('O-O', '0-0');
+      return san.replace(/^[KQRBN]/, m => PIECE_RU_MAP[m] || m)
+                .replace(/=([QRBN])/, (_, p) => '=' + (PIECE_RU_MAP[p] || p));
+    }
+
+    function uciToRussian(uci, fen) {
+      if (!uci || uci.length < 4) return uci || '—';
+      try {
+        const temp = new Chess(fen);
+        const from = uci.slice(0, 2);
+        const to = uci.slice(2, 4);
+        const promotion = uci.length > 4 ? uci[4] : undefined;
+        const move = temp.move({ from, to, promotion });
+        if (move) return sanToRussian(move.san);
+      } catch (e) {}
+      return uci;
+    }
+
+    function pvUciToRussian(pvArray, startFen, maxPlies = 7) {
+      if (!pvArray || !pvArray.length) return '';
+      const temp = new Chess(startFen);
+      const result = [];
+      for (let i = 0; i < Math.min(pvArray.length, maxPlies); i++) {
+        const uci = pvArray[i];
+        if (!uci || uci.length < 4) break;
+        const turn = temp.turn();
+        const moveNum = Math.floor(temp.history().length / 2) + 1;
+        const move = temp.move({
+          from: uci.slice(0, 2),
+          to: uci.slice(2, 4),
+          promotion: uci.length > 4 ? uci[4] : undefined
+        });
+        if (!move) break;
+        const ru = sanToRussian(move.san);
+        if (turn === 'w') {
+          result.push(`${moveNum}. ${ru}`);
+        } else if (i === 0) {
+          result.push(`${moveNum}... ${ru}`);
+        } else {
+          result.push(ru);
+        }
+      }
+      return result.join(' ');
+    }
+
+    /**
+     * =========================================================================
+     * 5. НАСТОЯЩИЙ STOCKFISH В WEB WORKER (ОДНОКРАТНАЯ ИНИЦИАЛИЗАЦИЯ)
+     * =========================================================================
+     */
+    class StockfishEngine {
+      constructor() {
+        this.worker = null;
+        this.isReady = false;
+        this.isBusy = false;
+        this.currentResolver = null;
+        this.latestInfo = { scoreCp: 0, mate: null, depth: 0, pv: [], bestMove: null };
+        this.initPromise = null;
+      }
+
+      async init() {
+        if (this.initPromise) return this.initPromise;
+
+        this.initPromise = new Promise(async (resolve) => {
+          const badge = document.getElementById('engine-badge');
+          const dot = document.getElementById('engine-dot');
+          const text = document.getElementById('engine-status-text');
+
+          // Надёжные CDN-зеркала Stockfish.js (ASM/WASM single-threaded для совместимости с iOS Safari без COOP/COEP заголовков)
+          const cdnUrls = [
+            'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js',
+            'https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js'
+          ];
+
+          for (const url of cdnUrls) {
+            try {
+              const resp = await fetch(url);
+              if (!resp.ok) continue;
+              const scriptText = await resp.text();
+              const blob = new Blob([scriptText], { type: 'application/javascript' });
+              const workerUrl = URL.createObjectURL(blob);
+
+              this.worker = new Worker(workerUrl);
+              this.worker.onmessage = (e) => this.handleMessage(e.data);
+              this.worker.onerror = (err) => {
+                console.error('Stockfish Worker Error:', err);
+              };
+
+              await this.waitForReady();
+              this.isReady = true;
+
+              badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0';
+              dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+              text.textContent = 'Stockfish готов';
+              resolve(true);
+              return;
+            } catch (err) {
+              console.warn('Ошибка загрузки Stockfish с CDN:', url, err);
+            }
+          }
+
+          badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 shrink-0';
+          dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-400';
+          text.textContent = 'Ошибка движка';
+          showToast('Не удалось загрузить Stockfish. Проверьте подключение к интернету.', 'error');
+          resolve(false);
+        });
+
+        return this.initPromise;
+      }
+
+      waitForReady() {
+        return new Promise((resolve) => {
+          const checkListener = (e) => {
+            const line = typeof e.data === 'string' ? e.data : '';
+            if (line.includes('uciok')) {
+              this.worker.postMessage('isready');
+            } else if (line.includes('readyok')) {
+              this.worker.removeEventListener('message', checkListener);
+              resolve();
+            }
+          };
+          this.worker.addEventListener('message', checkListener);
+          this.worker.postMessage('uci');
+        });
+      }
+
+      handleMessage(line) {
+        if (typeof line !== 'string') return;
+
+        if (line.startsWith('info ') && line.includes(' pv ')) {
+          const depthMatch = line.match(/\bdepth (\d+)/);
+          const cpMatch = line.match(/\bscore cp (-?\d+)/);
+          const mateMatch = line.match(/\bscore mate (-?\d+)/);
+          const pvMatch = line.match(/\bpv (.+)$/);
+
+          if (depthMatch) this.latestInfo.depth = parseInt(depthMatch[1], 10);
+          if (cpMatch) {
+            this.latestInfo.scoreCp = parseInt(cpMatch[1], 10);
+            this.latestInfo.mate = null;
+          }
+          if (mateMatch) {
+            this.latestInfo.mate = parseInt(mateMatch[1], 10);
+            this.latestInfo.scoreCp = this.latestInfo.mate > 0 ? 10000 : -10000;
+          }
+          if (pvMatch) {
+            this.latestInfo.pv = pvMatch[1].trim().split(/\s+/);
+          }
+
+          if (this.onProgressCallback) {
+            this.onProgressCallback({ ...this.latestInfo });
+          }
+        } else if (line.startsWith('bestmove ')) {
+          const parts = line.split(/\s+/);
+          this.latestInfo.bestMove = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
+          this.isBusy = false;
+          if (this.currentResolver) {
+            const res = this.currentResolver;
+            this.currentResolver = null;
+            res({ ...this.latestInfo });
+          }
+        }
+      }
+
+      stop() {
+        if (this.worker && this.isBusy) {
+          this.worker.postMessage('stop');
+        }
+      }
+
+      async analyzePosition(fen, { depth = 14, movetime = 450, onProgress = null } = {}) {
+        if (!this.isReady) {
+          const ok = await this.init();
+          if (!ok) return null;
+        }
+
+        // Если движок занят предыдущим запросом — корректно останавливаем
+        if (this.isBusy) {
+          this.stop();
+          await new Promise(r => setTimeout(r, 40));
+        }
+
+        // Проверка на мат или пат через chess.js до запуска движка
+        const tempGame = new Chess(fen);
+        if (tempGame.in_checkmate()) {
+          return {
+            scoreCp: -10000,
+            mate: 0,
+            depth: 0,
+            pv: [],
+            bestMove: null
+          };
+        }
+        if (tempGame.in_draw() || tempGame.in_stalemate()) {
+          return {
+            scoreCp: 0,
+            mate: null,
+            depth: 0,
+            pv: [],
+            bestMove: null
+          };
+        }
+
+        return new Promise((resolve) => {
+          this.isBusy = true;
+          this.onProgressCallback = onProgress;
+          this.latestInfo = { scoreCp: 0, mate: null, depth: 0, pv: [], bestMove: null };
+          this.currentResolver = resolve;
+
+          this.worker.postMessage(`position fen ${fen}`);
+          this.worker.postMessage(`go depth ${depth} movetime ${movetime}`);
+        });
+      }
+    }
+
+    const stockfish = new StockfishEngine();
+
+    /**
+     * =========================================================================
+     * 6. МАТЕМАТИКА ОЦЕНКИ (WIN PROBABILITY) И КОНТЕКСТНАЯ КЛАССИФИКАЦИЯ ХОДОВ
+     * =========================================================================
+     */
+
+    // Перевод оценки движка (со стороны игрока, чей ход) в абсолютную оценку со стороны БЕЛЫХ
+    function normalizeEvalToWhite(evalObj, turn) {
+      if (!evalObj) return { cpWhite: 0, mateWhite: null };
+      const mult = turn === 'w' ? 1 : -1;
+      return {
+        cpWhite: evalObj.scoreCp * mult,
+        mateWhite: evalObj.mate !== null ? evalObj.mate * mult : null
+      };
+    }
+
+    // Формула вероятности победы (Win Probability 0..100%) по стандарту Lichess/Stockfish
+    function cpToWinProbability(cp) {
+      const clamped = Math.max(-1200, Math.min(1200, cp));
+      return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
+    }
+
+    function formatEvalText(cpWhite, mateWhite) {
+      if (mateWhite !== null && mateWhite !== undefined) {
+        if (mateWhite === 0) return 'Мат';
+        return mateWhite > 0 ? `#${mateWhite}` : `-#${Math.abs(mateWhite)}`;
+      }
+      const pawns = (cpWhite / 100).toFixed(2);
+      return cpWhite > 0 ? `+${pawns}` : pawns;
+    }
+
+    /**
+     * Контекстная классификация хода с учётом шансов на реализацию (Win%),
+     * упущенного мата, выигрыша материала и перехода из выигранной позиции.
+     */
+    function classifyMoveContextual({
+      playedUci,
+      bestUci,
+      evalBeforeWhite, // { cpWhite, mateWhite }
+      evalAfterWhite,  // { cpWhite, mateWhite }
+      color            // 'w' | 'b'
+    }) {
+      const mult = color === 'w' ? 1 : -1;
+      const cpBeforePlayer = evalBeforeWhite.cpWhite * mult;
+      const cpAfterPlayer = evalAfterWhite.cpWhite * mult;
+      const mateBeforePlayer = evalBeforeWhite.mateWhite !== null ? evalBeforeWhite.mateWhite * mult : null;
+      const mateAfterPlayer = evalAfterWhite.mateWhite !== null ? evalAfterWhite.mateWhite * mult : null;
+
+      const winBefore = cpToWinProbability(cpBeforePlayer);
+      const winAfter = cpToWinProbability(cpAfterPlayer);
+      const winLoss = Math.max(0, winBefore - winAfter);
+      const cpLoss = Math.max(0, cpBeforePlayer - cpAfterPlayer);
+
+      const isEngineBest = bestUci && playedUci === bestUci;
+
+      // 1. Проверка на упущенный форсированный мат или получение матовой угрозы
+      const missedMate = mateBeforePlayer !== null && mateBeforePlayer > 0 && (mateAfterPlayer === null || mateAfterPlayer <= 0);
+      const allowedMate = (mateBeforePlayer === null || mateBeforePlayer >= 0) && (mateAfterPlayer !== null && mateAfterPlayer < 0);
+
+      // 2. Переход из выигранной позиции (+3.0 и выше) в ничейную или проигранную
+      const lostWinningAdvantage = cpBeforePlayer >= 280 && cpAfterPlayer < 90;
+
+      if (isEngineBest || (winLoss <= 1.8 && cpLoss <= 20 && !missedMate && !allowedMate)) {
+        return {
+          code: 'best',
+          label: 'Лучший ход',
+          symbol: '★',
+          badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+          textClass: 'text-emerald-400',
+          winLoss,
+          cpLoss,
+          missedMate,
+          allowedMate,
+          lostWinningAdvantage
+        };
+      }
+
+      if (winLoss <= 5.5 && cpLoss <= 55 && !missedMate && !allowedMate) {
+        return {
+          code: 'good',
+          label: 'Хороший ход',
+          symbol: '✓',
+          badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+          textClass: 'text-sky-400',
+          winLoss,
+          cpLoss,
+          missedMate,
+          allowedMate,
+          lostWinningAdvantage
+        };
+      }
+
+      if (winLoss <= 11.5 && cpLoss <= 115 && !allowedMate && !lostWinningAdvantage) {
+        return {
+          code: 'inaccuracy',
+          label: missedMate ? 'Упущенный мат / Неточность' : 'Неточность',
+          symbol: '?!',
+          badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+          textClass: 'text-amber-400',
+          winLoss,
+          cpLoss,
+          missedMate,
+          allowedMate,
+          lostWinningAdvantage
+        };
+      }
+
+      if (winLoss <= 21 && cpLoss <= 240 && !allowedMate) {
+        let label = 'Ошибка';
+        if (missedMate) label = 'Упущенный мат';
+        else if (lostWinningAdvantage) label = 'Упущенный перевес';
+        return {
+          code: 'mistake',
+          label,
+          symbol: '?',
+          badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+          textClass: 'text-orange-400',
+          winLoss,
+          cpLoss,
+          missedMate,
+          allowedMate,
+          lostWinningAdvantage
+        };
+      }
+
+      let blunderLabel = 'Грубая ошибка (Зевок)';
+      if (allowedMate) blunderLabel = 'Зевок мата';
+      else if (missedMate) blunderLabel = 'Упущенный мат';
+      else if (lostWinningAdvantage) blunderLabel = 'Потеря выигранной позиции';
+
+      return {
+        code: 'blunder',
+        label: blunderLabel,
+        symbol: '??',
+        badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+        textClass: 'text-rose-400',
+        winLoss,
+        cpLoss,
+        missedMate,
+        allowedMate,
+        lostWinningAdvantage
+      };
+    }
+
+    /**
+     * =========================================================================
+     * 7. ПОЗИЦИОННЫЙ И ТАКТИЧЕСКИЙ АНАЛИЗАТОР (ОБЪЯСНЕНИЯ ТРЕНЕРА НА РУССКОМ)
+     * =========================================================================
+     */
+    const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+    function analyzePositionFeatures(fen) {
+      const chess = new Chess(fen);
+      const board = chess.board();
+      const turn = chess.turn();
+
+      let matW = 0, matB = 0;
+      let devW = 0, devB = 0;
+      let centerW = 0, centerB = 0;
+      let kingW = null, kingB = null;
+      const pawnsW = Array(8).fill(0);
+      const pawnsB = Array(8).fill(0);
+
+      const centerSquares = new Set(['d4', 'e4', 'd5', 'e5']);
+
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const cell = board[r][c];
+          if (!cell) continue;
+          const sq = 'abcdefgh'[c] + (8 - r);
+          const val = PIECE_VALUES[cell.type] || 0;
+
+          if (cell.color === 'w') {
+            matW += val;
+            if (cell.type === 'p') pawnsW[c]++;
+            if (cell.type === 'k') kingW = { r, c, sq };
+            if ((cell.type === 'n' || cell.type === 'b') && r < 7) devW++;
+            if (centerSquares.has(sq)) centerW++;
+          } else {
+            matB += val;
+            if (cell.type === 'p') pawnsB[c]++;
+            if (cell.type === 'k') kingB = { r, c, sq };
+            if ((cell.type === 'n' || cell.type === 'b') && r > 0) devB++;
+            if (centerSquares.has(sq)) centerB++;
+          }
+        }
+      }
+
+      // Сдвоенные и изолированные пешки
+      let doubledW = 0, doubledB = 0;
+      let openFiles = [];
+      for (let c = 0; c < 8; c++) {
+        if (pawnsW[c] > 1) doubledW += pawnsW[c] - 1;
+        if (pawnsB[c] > 1) doubledB += pawnsB[c] - 1;
+        if (pawnsW[c] === 0 && pawnsB[c] === 0) {
+          openFiles.push('abcdefgh'[c]);
+        }
+      }
+
+      // Безопасность королей (рокировка / положение в центре)
+      const kingSafetyW = kingW ? (kingW.c >= 6 || kingW.c <= 2 ? 'Надёжно укрыт на фланге' : 'Остаётся в центре') : '—';
+      const kingSafetyB = kingB ? (kingB.c >= 6 || kingB.c <= 2 ? 'Надёжно укрыт на фланге' : 'Остаётся в центре') : '—';
+
+      return {
+        matW, matB, matDiff: matW - matB,
+        devW, devB,
+        centerW, centerB,
+        doubledW, doubledB,
+        openFiles,
+        kingSafetyW, kingSafetyB,
+        inCheck: chess.in_check(),
+        turn
+      };
+    }
+
+    // Поиск висячих (незащищённых) фигур стороны после хода
+    function findHangingPieces(fen, sideColor) {
+      const chess = new Chess(fen);
+      // Проверяем, какие фигуры sideColor находятся под боем соперника
+      const opponent = sideColor === 'w' ? 'b' : 'w';
+      const parts = fen.split(' ');
+      parts[1] = opponent;
+      parts[3] = '-'; // сбрасываем en passant для корректной генерации атак
+      const oppTurnChess = new Chess(parts.join(' '));
+      const oppMoves = oppTurnChess.moves({ verbose: true });
+
+      const attackedSquares = new Map();
+      for (const m of oppMoves) {
+        if (m.captured) {
+          const prev = attackedSquares.get(m.to);
+          if (!prev || PIECE_VALUES[m.piece] < PIECE_VALUES[prev.attacker]) {
+            attackedSquares.set(m.to, { target: m.captured, attacker: m.piece, attackerFrom: m.from });
+          }
+        }
+      }
+
+      const hanging = [];
+      for (const [sq, info] of attackedSquares.entries()) {
+        if (info.target === 'p') continue;
+        // Проверяем защищена ли клетка фигурой sideColor
+        const defenders = countDefenders(fen, sq, sideColor);
+        if (defenders === 0 || PIECE_VALUES[info.target] > PIECE_VALUES[info.attacker]) {
+          hanging.push({
+            square: sq,
+            piece: info.target,
+            attacker: info.attacker,
+            unprotected: defenders === 0
+          });
+        }
+      }
+      return hanging;
+    }
+
+    function countDefenders(fen, targetSq, defenderColor) {
+      // Ставим на targetSq вражескую пешку, чтобы посчитать, сколько фигур defenderColor могут её побить (защищают клетку)
+      const temp = new Chess(fen);
+      const enemyColor = defenderColor === 'w' ? 'b' : 'w';
+      temp.remove(targetSq);
+      temp.put({ type: 'p', color: enemyColor }, targetSq);
+      const parts = temp.fen().split(' ');
+      parts[1] = defenderColor;
+      parts[3] = '-';
+      try {
+        const testGame = new Chess(parts.join(' '));
+        const moves = testGame.moves({ verbose: true });
+        return moves.filter(m => m.to === targetSq && m.piece !== 'k').length;
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    /**
+     * Генерация подробного русского объяснения тренера строго по 6 пунктам
+     * на основе реальных расчётов Stockfish и анализа позиции из chess.js.
+     */
+    function buildCoachReport(moveRecord) {
+      const {
+        sanRu, color, fenBefore, fenAfter,
+        evalBeforeWhite, evalAfterWhite,
+        bestMoveUci, bestMoveRu, pvRu, classification
+      } = moveRecord;
+
+      const sideName = color === 'w' ? 'Белые' : 'Чёрные';
+      const evalBeforeStr = formatEvalText(evalBeforeWhite.cpWhite, evalBeforeWhite.mateWhite);
+      const evalAfterStr = formatEvalText(evalAfterWhite.cpWhite, evalAfterWhite.mateWhite);
+
+      const featBefore = analyzePositionFeatures(fenBefore);
+      const featAfter = analyzePositionFeatures(fenAfter);
+      const hangingAfter = findHangingPieces(fenAfter, color);
+
+      // Для лучших и хороших ходов формируем позитивный разбор
+      if (classification.code === 'best' || classification.code === 'good') {
+        let positiveReason = 'Ход полностью соответствует требованиям позиции и сохраняет оптимальный баланс сил.';
+        if (featAfter.inCheck) positiveReason = 'Активный ход с шахом, который заставляет короля соперника защищаться и выигрывает темп.';
+        else if (moveRecord.captured) positiveReason = `Выгодное взятие (${PIECE_NAMES_RU[moveRecord.captured]}), улучшающее материальное или позиционное соотношение.`;
+        else if (sanRu.startsWith('0-0')) positiveReason = 'Своевременная рокировка: король уходит в безопасное укрытие, а ладья подключается к игре.';
+        else if (featAfter.centerW > featBefore.centerW && color === 'w' || featAfter.centerB > featBefore.centerB && color === 'b') {
+          positiveReason = 'Грамотная борьба за центральные поля, расширяющая пространство для манёвров.';
+        }
+
+        return {
+          isError: false,
+          summary: `${classification.label}: ${sanRu} (оценка ${evalAfterStr}). ${positiveReason}`,
+          pvLine: pvRu || bestMoveRu || '—'
+        };
+      }
+
+      // Для неточностей, ошибок и зевков — строгий разбор по 6 пунктам!
+      // Пункт 1: Что именно пошло не так
+      let p1 = `Сыгран ход ${sanRu}, после которого оценка позиции изменилась с ${evalBeforeStr} на ${evalAfterStr} (потеря ${classification.winLoss.toFixed(1)}% шансов на победу).`;
+      if (classification.allowedMate) {
+        p1 = `Ходом ${sanRu} допущена форсированная матовая атака соперника (оценка упала с ${evalBeforeStr} до ${evalAfterStr}).`;
+      } else if (classification.missedMate) {
+        p1 = `Упущен форсированный мат! Вместо решающей атаки сыграно ${sanRu}, и позиция перешла в игровую (${evalAfterStr}).`;
+      } else if (hangingAfter.length > 0) {
+        const h = hangingAfter[0];
+        p1 = h.unprotected
+          ? `После хода ${sanRu} ${PIECE_NOMINATIVE_RU[h.piece].toLowerCase()} на поле ${h.square} остаётся без защиты, и соперник может выиграть фигуру.`
+          : `После хода ${sanRu} ${PIECE_NOMINATIVE_RU[h.piece].toLowerCase()} на ${h.square} попадает под удар менее ценной фигуры (${PIECE_NAMES_RU[h.attacker]}).`;
+      }
+
+      // Пункт 2: Почему этот ход плох
+      let p2 = 'Этот ход уступает инициативу сопернику и позволяет ему перехватить ключевые поля.';
+      if (classification.allowedMate) {
+        p2 = 'Прикрытие короля ослаблено настолько, что фигуры соперника беспрепятственно прорываются к нему с решающими угрозами.';
+      } else if (hangingAfter.length > 0) {
+        p2 = 'Оставляя фигуру под боем или без достаточной защиты, вы дарите сопернику бесплатный материал или вынуждаете себя к пассивной обороне.';
+      } else if (classification.lostWinningAdvantage) {
+        p2 = 'В выигранной позиции требовалась точная реализация перевеса, но данный ход позволяет сопернику упростить игру и уравнять шансы.';
+      } else if ((color === 'w' && featAfter.kingSafetyW.includes('центре') && featBefore.devW >= 3) ||
+                 (color === 'b' && featAfter.kingSafetyB.includes('центре') && featBefore.devB >= 3)) {
+        p2 = 'Король всё ещё задерживается в центре, где он уязвим для вскрытия линий и тактических связок.';
+      }
+
+      // Пункт 3: Какой ход был лучше
+      const bestText = bestMoveRu && bestMoveRu !== '—' ? bestMoveRu : 'продолжение по линии движка';
+      const p3 = `Сильнейшим решением по расчёту Stockfish был ход ${bestText}, который сохранял оценку ${evalBeforeStr}.`;
+
+      // Пункт 4: Конкретный вариант продолжения
+      const p4 = pvRu
+        ? `Главная линия за обе стороны: ${pvRu}.`
+        : `После ${bestText} позиция оставалась под контролем (${evalBeforeStr}).`;
+
+      // Пункт 5: Что изменилось в позиции после ошибки
+      const changes = [];
+      if (featAfter.matDiff !== featBefore.matDiff) {
+        changes.push(`изменился материальный баланс (${featAfter.matDiff > 0 ? '+' + featAfter.matDiff : featAfter.matDiff} в пользу белых)`);
+      }
+      if (hangingAfter.length > 0) {
+        changes.push(`появилась уязвимая мишень на ${hangingAfter[0].square}`);
+      }
+      if (featAfter.inCheck) {
+        changes.push('соперник получил прямой шах');
+      }
+      if (changes.length === 0) {
+        changes.push(`динамика позиции сместилась в пользу ${color === 'w' ? 'чёрных' : 'белых'} (${evalAfterStr})`);
+      }
+      const p5 = `После ${sanRu} ${changes.join(', ')}.`;
+
+      // Пункт 6: Как избежать подобной ошибки в будущем
+      let p6 = 'Перед каждым ходом применяйте правило «Шахи — Взятия — Угрозы» (CCT) не только за себя, но и за соперника.';
+      if (hangingAfter.length > 0) {
+        p6 = 'Перед тем как сделать ход, проверяйте все свои незащищённые фигуры и возможные нападения соперника на следующем ходу.';
+      } else if (classification.allowedMate) {
+        p6 = 'Всегда оценивайте безопасность своего короля и следите за открытыми линиями и диагоналями, ведущими к нему.';
+      } else if (classification.lostWinningAdvantage) {
+        p6 = 'Когда у вас большой перевес, не торопитесь: сначала нейтрализуйте контригру соперника и укрепите свои слабые пункты.';
+      }
+
+      return {
+        isError: true,
+        points: [p1, p2, p3, p4, p5, p6]
+      };
+    }
+
+    /**
+     * =========================================================================
+     * 8. ОТРИСОВКА ШАХМАТНОЙ ДОСКИ, СТРЕЛОК И НАВИГАЦИЯ ПО ХОДАМ
+     * =========================================================================
+     */
+    function renderBoard() {
+      const boardEl = document.getElementById('chess-board');
+      boardEl.innerHTML = '';
+
+      const board = STATE.game.board();
+      const lastMove = STATE.currentPly > 0 ? STATE.history[STATE.currentPly - 1] : null;
+      const inCheck = STATE.game.in_check();
+      const turn = STATE.game.turn();
+
+      for (let displayRow = 0; displayRow < 8; displayRow++) {
+        for (let displayCol = 0; displayCol < 8; displayCol++) {
+          const r = STATE.flipped ? 7 - displayRow : displayRow;
+          const c = STATE.flipped ? 7 - displayCol : displayCol;
+          const sqName = 'abcdefgh'[c] + (8 - r);
+          const isLight = (r + c) % 2 === 0;
+
+          const sqDiv = document.createElement('div');
+          sqDiv.className = `square ${isLight ? 'light' : 'dark'}`;
+          sqDiv.dataset.square = sqName;
+
+          if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) {
+            sqDiv.classList.add('last-move');
+          }
+          if (STATE.selectedSquare === sqName) {
+            sqDiv.classList.add('selected');
+          }
+
+          const piece = board[r][c];
+          if (piece) {
+            if (inCheck && piece.type === 'k' && piece.color === turn) {
+              sqDiv.classList.add('in-check');
+            }
+            const key = piece.color + piece.type.toUpperCase();
+            sqDiv.innerHTML = PIECE_SVGS[key] || '';
+          }
+
+          // Координаты по краям доски
+          if (displayCol === 0) {
+            const rankSpan = document.createElement('span');
+            rankSpan.className = `absolute top-0.5 left-1 text-[10px] font-bold pointer-events-none ${isLight ? 'text-[#b58863]' : 'text-[#f0d9b5]'}`;
+            rankSpan.textContent = 8 - r;
+            sqDiv.appendChild(rankSpan);
+          }
+          if (displayRow === 7) {
+            const fileSpan = document.createElement('span');
+            fileSpan.className = `absolute bottom-0.5 right-1 text-[10px] font-bold pointer-events-none ${isLight ? 'text-[#b58863]' : 'text-[#f0d9b5]'}`;
+            fileSpan.textContent = 'abcdefgh'[c];
+            sqDiv.appendChild(fileSpan);
+          }
+
+          // Индикаторы легальных ходов
+          const legalMove = STATE.legalTargets.find(m => m.to === sqName);
+          if (legalMove) {
+            const indicator = document.createElement('div');
+            indicator.className = piece ? 'legal-capture' : 'legal-dot';
+            sqDiv.appendChild(indicator);
+          }
+
+          sqDiv.addEventListener('click', () => onSquareClick(sqName));
+          boardEl.appendChild(sqDiv);
+        }
+      }
+
+      updatePlayerBars();
+      renderBestMoveArrow();
+    }
+
+    function updatePlayerBars() {
+      const topName = document.getElementById('top-player-name');
+      const topElo = document.getElementById('top-player-elo');
+      const topColor = document.getElementById('top-player-color');
+      const botName = document.getElementById('bottom-player-name');
+      const botElo = document.getElementById('bottom-player-elo');
+      const botColor = document.getElementById('bottom-player-color');
+
+      if (!STATE.flipped) {
+        topName.textContent = STATE.headers.Black || 'Чёрные';
+        topElo.textContent = STATE.headers.BlackElo ? `(${STATE.headers.BlackElo})` : '';
+        topColor.className = 'w-3.5 h-3.5 rounded-sm bg-slate-800 border border-slate-500 shrink-0';
+
+        botName.textContent = STATE.headers.White || 'Белые';
+        botElo.textContent = STATE.headers.WhiteElo ? `(${STATE.headers.WhiteElo})` : '';
+        botColor.className = 'w-3.5 h-3.5 rounded-sm bg-white border border-slate-400 shrink-0';
+      } else {
+        topName.textContent = STATE.headers.White || 'Белые';
+        topElo.textContent = STATE.headers.WhiteElo ? `(${STATE.headers.WhiteElo})` : '';
+        topColor.className = 'w-3.5 h-3.5 rounded-sm bg-white border border-slate-400 shrink-0';
+
+        botName.textContent = STATE.headers.Black || 'Чёрные';
+        botElo.textContent = STATE.headers.BlackElo ? `(${STATE.headers.BlackElo})` : '';
+        botColor.className = 'w-3.5 h-3.5 rounded-sm bg-slate-800 border border-slate-500 shrink-0';
+      }
+    }
+
+    function renderBestMoveArrow() {
+      const svg = document.getElementById('board-arrows');
+      svg.innerHTML = '';
+
+      if (!STATE.showBestArrow || !STATE.currentBestMoveUci || STATE.currentBestMoveUci.length < 4) return;
+
+      const from = STATE.currentBestMoveUci.slice(0, 2);
+      const to = STATE.currentBestMoveUci.slice(2, 4);
+
+      const sqToCoords = (sq) => {
+        const file = sq.charCodeAt(0) - 97;
+        const rank = 8 - parseInt(sq[1], 10);
+        const col = STATE.flipped ? 7 - file : file;
+        const row = STATE.flipped ? 7 - rank : rank;
+        return { x: col * 100 + 50, y: row * 100 + 50 };
+      };
+
+      const p1 = sqToCoords(from);
+      const p2 = sqToCoords(to);
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 10) return;
+
+      const ux = dx / len;
+      const uy = dy / len;
+      const endX = p2.x - ux * 24;
+      const endY = p2.y - uy * 24;
+
+      svg.innerHTML = `
+        <defs>
+          <marker id="arrowhead-best" markerWidth="4.5" markerHeight="4.5" refX="2.2" refY="2.25" orient="auto">
+            <polygon points="0 0, 4.5 2.25, 0 4.5" fill="rgba(16, 185, 129, 0.9)" />
+          </marker>
+        </defs>
+        <line x1="${p1.x}" y1="${p1.y}" x2="${endX}" y2="${endY}"
+              stroke="rgba(16, 185, 129, 0.85)" stroke-width="16" stroke-linecap="round"
+              marker-end="url(#arrowhead-best)" />
+      `;
+    }
+
+    function onSquareClick(sqName) {
+      if (STATE.isAnalyzingAll) return;
+
+      // Если нажали на целевую легальную клетку
+      const targetMove = STATE.legalTargets.find(m => m.to === sqName);
+      if (targetMove) {
+        // Проверка на превращение пешки
+        if (targetMove.flags.includes('p')) {
+          openPromotionModal(targetMove.from, targetMove.to);
+          return;
+        }
+        executeUserMove(targetMove.from, targetMove.to);
+        return;
+      }
+
+      const piece = STATE.game.get(sqName);
+      if (piece && piece.color === STATE.game.turn()) {
+        if (STATE.selectedSquare === sqName) {
+          STATE.selectedSquare = null;
+          STATE.legalTargets = [];
+        } else {
+          STATE.selectedSquare = sqName;
+          STATE.legalTargets = STATE.game.moves({ square: sqName, verbose: true });
+        }
+      } else {
+        STATE.selectedSquare = null;
+        STATE.legalTargets = [];
+      }
+      renderBoard();
+    }
+
+    function openPromotionModal(from, to) {
+      const modal = document.getElementById('promotion-modal');
+      const container = document.getElementById('promotion-choices');
+      const color = STATE.game.turn();
+      container.innerHTML = '';
+
+      ['q', 'r', 'b', 'n'].forEach(p => {
+        const btn = document.createElement('button');
+        btn.className = 'aspect-square rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 p-2 flex items-center justify-center';
+        btn.innerHTML = PIECE_SVGS[color + p.toUpperCase()];
+        btn.onclick = () => {
+          modal.classList.add('hidden');
+          executeUserMove(from, to, p);
+        };
+        container.appendChild(btn);
+      });
+
+      modal.classList.remove('hidden');
+    }
+
+    function executeUserMove(from, to, promotion = undefined) {
+      // Если пользователь делает ход из середины истории — обрезаем будущую ветку
+      if (STATE.currentPly < STATE.history.length) {
+        STATE.history = STATE.history.slice(0, STATE.currentPly);
+      }
+
+      const fenBefore = STATE.game.fen();
+      const moveObj = STATE.game.move({ from, to, promotion });
+      if (!moveObj) return;
+
+      const fenAfter = STATE.game.fen();
+      STATE.history.push({
+        san: moveObj.san,
+        sanRu: sanToRussian(moveObj.san),
+        from: moveObj.from,
+        to: moveObj.to,
+        promotion: moveObj.promotion,
+        color: moveObj.color,
+        piece: moveObj.piece,
+        captured: moveObj.captured,
+        flags: moveObj.flags,
+        fenBefore,
+        fenAfter,
+        comment: '',
+        evalBeforeWhite: null,
+        evalAfterWhite: null,
+        bestMoveUci: null,
+        bestMoveRu: null,
+        pvRu: null,
+        classification: null,
+        coachReport: null
+      });
+
+      STATE.currentPly = STATE.history.length;
+      STATE.selectedSquare = null;
+      STATE.legalTargets = [];
+
+      saveAppState();
+      renderBoard();
+      renderMovesList();
+      updateCoachPanel();
+      evaluateCurrentPositionLive();
+    }
+
+    function goToPly(ply) {
+      const targetPly = Math.max(0, Math.min(STATE.history.length, ply));
+      STATE.currentPly = targetPly;
+      STATE.selectedSquare = null;
+      STATE.legalTargets = [];
+
+      if (targetPly === 0) {
+        const startFen = STATE.history[0]?.fenBefore || new Chess().fen();
+        STATE.game = new Chess(startFen);
+      } else {
+        STATE.game = new Chess(STATE.history[targetPly - 1].fenAfter);
+      }
+
+      renderBoard();
+      renderMovesList();
+      updateCoachPanel();
+
+      const moveRec = targetPly > 0 ? STATE.history[targetPly - 1] : null;
+      if (moveRec && moveRec.evalAfterWhite) {
+        // Показываем уже рассчитанную оценку и лучший ход для этой позиции
+        const nextRec = STATE.history[targetPly];
+        STATE.currentBestMoveUci = nextRec?.bestMoveUci || moveRec.bestMoveUci;
+        updateEvalUI(
+          moveRec.evalAfterWhite.cpWhite,
+          moveRec.evalAfterWhite.mateWhite,
+          nextRec?.bestMoveRu || moveRec.bestMoveRu || '—',
+          nextRec?.pvRu || moveRec.pvRu || '',
+          STATE.settings.depth
+        );
+        renderBestMoveArrow();
+      } else if (!STATE.isAnalyzingAll) {
+        evaluateCurrentPositionLive();
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 9. ОЦЕНКА ТЕКУЩЕЙ ПОЗИЦИИ И ПОЛНЫЙ АНАЛИЗ ВСЕЙ ПАРТИИ
+     * =========================================================================
+     */
+    function updateEvalUI(cpWhite, mateWhite, bestMoveRu, pvText, depth) {
+      const evalText = formatEvalText(cpWhite, mateWhite);
+      document.getElementById('sf-eval-pill').textContent = evalText;
+      document.getElementById('eval-bar-text').textContent = evalText;
+      document.getElementById('sf-best-move-label').innerHTML = `Лучший ход: <span class="text-emerald-400 font-mono">${bestMoveRu || '—'}</span>`;
+      document.getElementById('sf-depth-label').textContent = `Глубина: ${depth || 0}`;
+      document.getElementById('sf-pv-line').textContent = pvText || 'Расчёт завершён';
+
+      // Обновляем высоту чёрно-белой полосы оценки
+      let whitePct = 50;
+      if (mateWhite !== null && mateWhite !== undefined) {
+        whitePct = mateWhite > 0 ? 96 : 4;
+      } else {
+        whitePct = Math.max(4, Math.min(96, cpToWinProbability(cpWhite)));
+      }
+
+      if (!STATE.flipped) {
+        document.getElementById('eval-bar-black').style.height = `${100 - whitePct}%`;
+      } else {
+        document.getElementById('eval-bar-black').style.height = `${whitePct}%`;
+      }
+    }
+
+    async function evaluateCurrentPositionLive() {
+      const fen = STATE.game.fen();
+      const turn = STATE.game.turn();
+
+      const res = await stockfish.analyzePosition(fen, {
+        depth: STATE.settings.depth,
+        movetime: STATE.settings.movetime,
+        onProgress: (info) => {
+          const norm = normalizeEvalToWhite(info, turn);
+          const bestRu = info.pv[0] ? uciToRussian(info.pv[0], fen) : '—';
+          const pvRu = pvUciToRussian(info.pv, fen, 7);
+          STATE.currentBestMoveUci = info.pv[0] || null;
+          updateEvalUI(norm.cpWhite, norm.mateWhite, bestRu, pvRu, info.depth);
+          renderBestMoveArrow();
+        }
+      });
+
+      if (!res) return;
+      const norm = normalizeEvalToWhite(res, turn);
+      const bestRu = res.bestMove ? uciToRussian(res.bestMove, fen) : '—';
+      const pvRu = pvUciToRussian(res.pv, fen, 7);
+      STATE.currentBestMoveUci = res.bestMove;
+      updateEvalUI(norm.cpWhite, norm.mateWhite, bestRu, pvRu, res.depth);
+      renderBestMoveArrow();
+    }
+
+    async function analyzeFullGame() {
+      if (STATE.history.length === 0) {
+        showToast('Сначала загрузите PGN-партию или сделайте ходы на доске.', 'error');
+        return;
+      }
+      if (STATE.isAnalyzingAll) return;
+
+      const engineOk = await stockfish.init();
+      if (!engineOk) return;
+
+      STATE.isAnalyzingAll = true;
+      STATE.cancelAnalysisFlag = false;
+
+      const btnStart = document.getElementById('btn-analyze-all');
+      const btnCancel = document.getElementById('btn-cancel-analysis');
+      const progressBox = document.getElementById('analysis-progress-box');
+      const progressBar = document.getElementById('analysis-progress-bar');
+      const progressText = document.getElementById('analysis-progress-text');
+      const progressPct = document.getElementById('analysis-progress-pct');
+
+      btnStart.disabled = true;
+      btnStart.classList.add('opacity-60');
+      btnCancel.classList.remove('hidden');
+      progressBox.classList.remove('hidden');
+
+      const totalPositions = STATE.history.length + 1;
+      const evalCache = []; // Оценки для каждой позиции 0..N
+
+      try {
+        // Шаг 1: Оцениваем каждую позицию от 0 до N
+        for (let i = 0; i < totalPositions; i++) {
+          if (STATE.cancelAnalysisFlag) break;
+
+          const fen = i === 0 ? STATE.history[0].fenBefore : STATE.history[i - 1].fenAfter;
+          const turn = new Chess(fen).turn();
+
+          const pct = Math.round(((i + 1) / totalPositions) * 100);
+          progressBar.style.width = `${pct}%`;
+          progressPct.textContent = `${pct}%`;
+          progressText.textContent = i === 0
+            ? 'Анализ начальной позиции...'
+            : `Анализ хода ${Math.ceil(i / 2)} (${STATE.history[i - 1].sanRu})...`;
+
+          const res = await stockfish.analyzePosition(fen, {
+            depth: STATE.settings.depth,
+            movetime: STATE.settings.movetime
+          });
+
+          if (!res) break;
+          const norm = normalizeEvalToWhite(res, turn);
+          evalCache.push({
+            norm,
+            bestMoveUci: res.bestMove,
+            bestMoveRu: res.bestMove ? uciToRussian(res.bestMove, fen) : '—',
+            pvRu: pvUciToRussian(res.pv, fen, 7)
+          });
+        }
+
+        // Шаг 2: Классифицируем каждый полуход и строим объяснения тренера
+        if (!STATE.cancelAnalysisFlag && evalCache.length === totalPositions) {
+          for (let i = 0; i < STATE.history.length; i++) {
+            const moveRec = STATE.history[i];
+            const beforeData = evalCache[i];
+            const afterData = evalCache[i + 1];
+
+            const playedUci = moveRec.from + moveRec.to + (moveRec.promotion || '');
+            moveRec.evalBeforeWhite = beforeData.norm;
+            moveRec.evalAfterWhite = afterData.norm;
+            moveRec.bestMoveUci = beforeData.bestMoveUci;
+            moveRec.bestMoveRu = beforeData.bestMoveRu;
+            moveRec.pvRu = beforeData.pvRu;
+
+            moveRec.classification = classifyMoveContextual({
+              playedUci,
+              bestUci: beforeData.bestMoveUci,
+              evalBeforeWhite: beforeData.norm,
+              evalAfterWhite: afterData.norm,
+              color: moveRec.color
+            });
+
+            moveRec.coachReport = buildCoachReport(moveRec);
+          }
+
+          saveAppState();
+          renderMovesList();
+          updateSummaryStats();
+          updateCoachPanel();
+          showToast('Полный анализ партии успешно завершён!', 'success');
+        } else if (STATE.cancelAnalysisFlag) {
+          showToast('Анализ остановлен пользователем.', 'info');
+        }
+      } finally {
+        STATE.isAnalyzingAll = false;
+        btnStart.disabled = false;
+        btnStart.classList.remove('opacity-60');
+        btnCancel.classList.add('hidden');
+        setTimeout(() => progressBox.classList.add('hidden'), 1200);
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 10. ОТРИСОВКА СПИСКА ХОДОВ, СТАТИСТИКИ И РАЗБОРА ТРЕНЕРА
+     * =========================================================================
+     */
+    function renderMovesList() {
+      const container = document.getElementById('moves-list');
+      if (STATE.history.length === 0) {
+        container.innerHTML = `<div class="py-8 text-center text-sm text-slate-400">Сделайте ход на доске или загрузите PGN-партию во вкладке «Загрузка PGN».</div>`;
+        return;
+      }
+
+      let html = '';
+      for (let i = 0; i < STATE.history.length; i += 2) {
+        const moveNum = Math.floor(i / 2) + 1;
+        const wMove = STATE.history[i];
+        const bMove = STATE.history[i + 1];
+
+        html += `
+          <div class="grid grid-cols-12 items-center py-1.5 px-1 text-xs sm:text-sm gap-1">
+            <div class="col-span-2 font-mono text-slate-500 text-xs">${moveNum}.</div>
+            ${renderMoveCell(wMove, i + 1)}
+            ${bMove ? renderMoveCell(bMove, i + 2) : '<div class="col-span-5"></div>'}
+          </div>
+        `;
+      }
+      container.innerHTML = html;
+
+      container.querySelectorAll('[data-ply]').forEach(el => {
+        el.addEventListener('click', () => {
+          const ply = parseInt(el.dataset.ply, 10);
+          goToPly(ply);
+        });
+      });
+
+      // Автопрокрутка к активному ходу
+      const activeEl = container.querySelector('.active-move-cell');
+      if (activeEl) {
+        activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+
+    function renderMoveCell(moveRec, ply) {
+      const isSelected = STATE.currentPly === ply;
+      const cls = moveRec.classification;
+      const evalStr = moveRec.evalAfterWhite
+        ? formatEvalText(moveRec.evalAfterWhite.cpWhite, moveRec.evalAfterWhite.mateWhite)
+        : '';
+
+      const badgeHtml = cls
+        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${cls.badgeClass}">${cls.symbol}</span>`
+        : '';
+
+      return `
+        <button data-ply="${ply}" class="col-span-5 flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition min-h-[38px] ${isSelected ? 'active-move-cell bg-emerald-600/25 border border-emerald-500/50 text-white' : 'hover:bg-slate-800/80 text-slate-200'}">
+          <span class="font-semibold flex items-center gap-1.5">
+            <span>${moveRec.sanRu}</span>
+            ${badgeHtml}
+          </span>
+          <span class="font-mono text-[11px] text-slate-400">${evalStr}</span>
+        </button>
+      `;
+    }
+
+    function updateSummaryStats() {
+      const analyzed = STATE.history.filter(m => m.classification && (STATE.playerSide === 'both' || m.color === STATE.playerSide));
+      const card = document.getElementById('summary-card');
+      if (analyzed.length === 0) {
+        card.classList.add('hidden');
+        return;
+      }
+
+      card.classList.remove('hidden');
+      const sideLabels = { both: 'Обе стороны', w: 'Белые', b: 'Чёрные' };
+      document.getElementById('summary-side-badge').textContent = sideLabels[STATE.playerSide];
+
+      document.getElementById('stat-best').textContent = analyzed.filter(m => m.classification.code === 'best').length;
+      document.getElementById('stat-good').textContent = analyzed.filter(m => m.classification.code === 'good').length;
+      document.getElementById('stat-inacc').textContent = analyzed.filter(m => m.classification.code === 'inaccuracy').length;
+      document.getElementById('stat-mistake').textContent = analyzed.filter(m => m.classification.code === 'mistake').length;
+      document.getElementById('stat-blunder').textContent = analyzed.filter(m => m.classification.code === 'blunder').length;
+    }
+
+    function updateCoachPanel() {
+      const badgeEl = document.getElementById('coach-move-badge');
+      const titleEl = document.getElementById('coach-move-title');
+      const contentEl = document.getElementById('coach-explanation-content');
+      const stratEl = document.getElementById('strategic-factors');
+
+      // Стратегическая оценка текущей позиции (всегда работает, даже без полного анализа)
+      const feat = analyzePositionFeatures(STATE.game.fen());
+      stratEl.innerHTML = `
+        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-slate-400 mb-0.5">Материал и Центр</div>
+          <div class="text-slate-200 font-medium">Баланс: ${feat.matDiff > 0 ? '+' + feat.matDiff : feat.matDiff} | Центр: Б ${feat.centerW} : Ч ${feat.centerB}</div>
+        </div>
+        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-slate-400 mb-0.5">Развитие лёгких фигур</div>
+          <div class="text-slate-200 font-medium">Белые: ${feat.devW}/4 | Чёрные: ${feat.devB}/4</div>
+        </div>
+        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-slate-400 mb-0.5">Безопасность королей</div>
+          <div class="text-slate-200 font-medium">Б: ${feat.kingSafetyW} · Ч: ${feat.kingSafetyB}</div>
+        </div>
+        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-slate-400 mb-0.5">Пешечная структура и линии</div>
+          <div class="text-slate-200 font-medium">Открытые линии: ${feat.openFiles.length ? feat.openFiles.join(', ') : 'нет'}</div>
+        </div>
+      `;
+
+      if (STATE.currentPly === 0) {
+        badgeEl.className = 'inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 mb-1';
+        badgeEl.textContent = 'Начальная позиция';
+        titleEl.textContent = 'Готовность к партии';
+        contentEl.innerHTML = `<p class="text-slate-300">Выберите любой ход в списке или нажмите <strong>«Анализировать всю партию»</strong>, чтобы получить подробные объяснения тренера по каждому критическому моменту.</p>`;
+        return;
+      }
+
+      const moveRec = STATE.history[STATE.currentPly - 1];
+      const moveNum = Math.ceil(STATE.currentPly / 2);
+      const sideLabel = moveRec.color === 'w' ? 'Белые' : 'Чёрные';
+
+      if (!moveRec.coachReport) {
+        badgeEl.className = 'inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 mb-1';
+        badgeEl.textContent = `Ход ${moveNum} (${sideLabel})`;
+        titleEl.textContent = `Сыгран ход ${moveRec.sanRu}`;
+        contentEl.innerHTML = `
+          <p class="text-slate-300">Этот ход ещё не прошёл глубокую классификацию. Нажмите <strong>«Анализировать всю партию»</strong> для полного разбора по 6 пунктам.</p>
+          ${moveRec.comment ? `<div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300"><strong>Комментарий из PGN:</strong> ${moveRec.comment}</div>` : ''}
+        `;
+        return;
+      }
+
+      const cls = moveRec.classification;
+      badgeEl.className = `inline-block px-2.5 py-1 rounded-lg text-xs font-bold border mb-1 ${cls.badgeClass}`;
+      badgeEl.textContent = `${cls.symbol} ${cls.label}`;
+      titleEl.textContent = `${moveNum}. ${moveRec.color === 'b' ? '... ' : ''}${moveRec.sanRu} (${sideLabel})`;
+
+      if (!moveRec.coachReport.isError) {
+        contentEl.innerHTML = `
+          <div class="p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/25 text-slate-200">
+            ${moveRec.coachReport.summary}
+          </div>
+          <div class="text-xs font-mono text-slate-400">
+            Продолжение по линии движка: <span class="text-slate-200">${moveRec.coachReport.pvLine}</span>
+          </div>
+        `;
+      } else {
+        const titles = [
+          '1. Что именно пошло не так',
+          '2. Почему этот ход плох',
+          '3. Какой ход был лучше',
+          '4. Конкретный вариант продолжения',
+          '5. Что изменилось в позиции после ошибки',
+          '6. Как избежать подобной ошибки в будущем'
+        ];
+
+        contentEl.innerHTML = moveRec.coachReport.points.map((pt, idx) => `
+          <div class="bg-slate-950/75 border border-slate-800/90 rounded-xl p-3">
+            <div class="text-xs font-bold text-emerald-400 mb-1">${titles[idx]}</div>
+            <div class="text-xs sm:text-sm text-slate-200 leading-relaxed">${pt}</div>
+          </div>
+        `).join('');
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 11. ЗАГРУЗКА И РАЗБОР PGN (iOS SAFARI FILEREADER + НЕСКОЛЬКО ПАРТИЙ)
+     * =========================================================================
+     */
+    function splitMultiplePgnGames(rawText) {
+      const normalized = rawText.replace(/\r\n/g, '\n').trim();
+      if (!normalized) return [];
+
+      // Разделяем партии по началу нового блока тегов [Event "..."]
+      const chunks = normalized.split(/\n(?=\[Event\s+")/g).map(s => s.trim()).filter(Boolean);
+      return chunks.length > 0 ? chunks : [normalized];
+    }
+
+    function parseAndLoadSinglePgn(pgnString) {
+      const errorBox = document.getElementById('pgn-error-box');
+      errorBox.classList.add('hidden');
+
+      const testChess = new Chess();
+      const loaded = testChess.load_pgn(pgnString, { sloppy: true });
+
+      if (!loaded) {
+        errorBox.textContent = 'Ошибка разбора PGN: файл повреждён, пуст или содержит некорректную шахматную нотацию.';
+        errorBox.classList.remove('hidden');
+        showToast('Не удалось разобрать PGN-файл', 'error');
+        return false;
+      }
+
+      const headers = testChess.header();
+      const verboseHistory = testChess.history({ verbose: true });
+      const comments = testChess.get_comments ? testChess.get_comments() : [];
+      const commentMap = new Map(comments.map(c => [c.fen, c.comment]));
+
+      // Восстанавливаем историю с FEN до и после каждого хода
+      const replay = new Chess();
+      if (headers.FEN) {
+        replay.load(headers.FEN);
+      }
+
+      const newHistory = [];
+      for (const m of verboseHistory) {
+        const fenBefore = replay.fen();
+        replay.move(m);
+        const fenAfter = replay.fen();
+
+        newHistory.push({
+          san: m.san,
+          sanRu: sanToRussian(m.san),
+          from: m.from,
+          to: m.to,
+          promotion: m.promotion,
+          color: m.color,
+          piece: m.piece,
+          captured: m.captured,
+          flags: m.flags,
+          fenBefore,
+          fenAfter,
+          comment: commentMap.get(fenAfter) || '',
+          evalBeforeWhite: null,
+          evalAfterWhite: null,
+          bestMoveUci: null,
+          bestMoveRu: null,
+          pvRu: null,
+          classification: null,
+          coachReport: null
+        });
+      }
+
+      STATE.headers = {
+        White: headers.White || 'Белые',
+        Black: headers.Black || 'Чёрные',
+        Event: headers.Event || 'Загруженная партия',
+        WhiteElo: headers.WhiteElo || '',
+        BlackElo: headers.BlackElo || ''
+      };
+      STATE.history = newHistory;
+      STATE.currentPly = 0;
+      STATE.game = new Chess(headers.FEN || undefined);
+
+      // Если выбран цвет игрока — автоматически ориентируем доску за него
+      if (STATE.playerSide === 'b') STATE.flipped = true;
+      else if (STATE.playerSide === 'w') STATE.flipped = false;
+
+      document.getElementById('game-subtitle').textContent = `${STATE.headers.White} — ${STATE.headers.Black}`;
+
+      saveAppState();
+      renderBoard();
+      renderMovesList();
+      updateSummaryStats();
+      updateCoachPanel();
+      evaluateCurrentPositionLive();
+
+      switchTab('moves');
+      showToast(`Загружено ходов: ${newHistory.length}`, 'success');
+      return true;
+    }
+
+    function handleRawPgnInput(rawText) {
+      const games = splitMultiplePgnGames(rawText);
+      const errorBox = document.getElementById('pgn-error-box');
+
+      if (games.length === 0) {
+        errorBox.textContent = 'Файл или текстовое поле пустое. Вставьте текст PGN или выберите файл.';
+        errorBox.classList.remove('hidden');
+        return;
+      }
+
+      STATE.parsedGames = games;
+      const multiWrapper = document.getElementById('multi-game-wrapper');
+      const multiSelect = document.getElementById('multi-game-select');
+
+      if (games.length > 1) {
+        multiWrapper.classList.remove('hidden');
+        document.getElementById('multi-game-count').textContent = games.length;
+        multiSelect.innerHTML = games.map((g, idx) => {
+          const wMatch = g.match(/\[White\s+"([^"]+)"\]/);
+          const bMatch = g.match(/\[Black\s+"([^"]+)"\]/);
+          const title = wMatch && bMatch ? `${wMatch[1]} — ${bMatch[1]}` : `Партия #${idx + 1}`;
+          return `<option value="${idx}">${idx + 1}. ${title}</option>`;
+        }).join('');
+      } else {
+        multiWrapper.classList.add('hidden');
+      }
+
+      parseAndLoadSinglePgn(games[0]);
+    }
+
+    // Обработка нативного <input type="file"> через FileReader для iOS Safari
+    document.getElementById('pgn-file-input').addEventListener('change', function (e) {
+      const file = e.target.files && e.target.files[0];
+      const infoBox = document.getElementById('file-info-box');
+      const nameDisp = document.getElementById('file-name-display');
+      const statusDisp = document.getElementById('file-status-display');
+      const errorBox = document.getElementById('pgn-error-box');
+
+      if (!file) return;
+
+      infoBox.classList.remove('hidden');
+      nameDisp.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} КБ)`;
+      statusDisp.textContent = 'Чтение...';
+      statusDisp.className = 'text-amber-400 font-semibold shrink-0';
+
+      if (file.size === 0) {
+        statusDisp.textContent = 'Пустой файл';
+        statusDisp.className = 'text-rose-400 font-semibold shrink-0';
+        errorBox.textContent = 'Выбранный файл пуст (0 байт).';
+        errorBox.classList.remove('hidden');
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = function (event) {
+        const text = event.target.result;
+        document.getElementById('pgn-textarea').value = text;
+        statusDisp.textContent = 'Прочитан ✓';
+        statusDisp.className = 'text-emerald-400 font-semibold shrink-0';
+        handleRawPgnInput(text);
+      };
+      reader.onerror = function () {
+        statusDisp.textContent = 'Ошибка чтения';
+        statusDisp.className = 'text-rose-400 font-semibold shrink-0';
+        errorBox.textContent = 'Не удалось прочитать файл с устройства. Попробуйте скопировать текст PGN вручную.';
+        errorBox.classList.remove('hidden');
+      };
+      reader.readAsText(file, 'UTF-8');
+    });
+
+    /**
+     * =========================================================================
+     * 12. ИНТЕГРАЦИЯ С НАСТОЯЩИМ GEMINI API (ЧАТ С ШАХМАТНЫМ ТРЕНЕРОМ)
+     * =========================================================================
+     */
+    function updateAiStatusUI() {
+      const dot = document.getElementById('ai-status-dot');
+      const label = document.getElementById('ai-status-label');
+      const hasApi = Boolean(STATE.settings.geminiKey.trim() || STATE.settings.workerUrl.trim());
+
+      if (hasApi) {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+        label.textContent = STATE.settings.workerUrl
+          ? 'Gemini API подключён (через Worker)'
+          : 'Gemini API подключён (локальный ключ)';
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-rose-500 shrink-0';
+        label.textContent = 'Gemini API не подключён (укажите ключ в настройках)';
+      }
+    }
+
+    function appendChatMessage(role, text) {
+      const container = document.getElementById('chat-messages');
+      const msgDiv = document.createElement('div');
+
+      if (role === 'user') {
+        msgDiv.className = 'ml-8 bg-emerald-600/20 border border-emerald-500/30 rounded-2xl p-3 text-sm text-white leading-relaxed';
+      } else if (role === 'error') {
+        msgDiv.className = 'mr-4 bg-rose-950/60 border border-rose-500/40 rounded-2xl p-3 text-xs sm:text-sm text-rose-200 leading-relaxed';
+      } else {
+        msgDiv.className = 'mr-4 bg-slate-800/80 border border-slate-700/70 rounded-2xl p-3 text-sm text-slate-200 leading-relaxed whitespace-pre-wrap';
+      }
+
+      msgDiv.textContent = text;
+      container.appendChild(msgDiv);
+      container.scrollTop = container.scrollHeight;
+      return msgDiv;
+    }
+
+    async function sendChatQuestion(questionText) {
+      const q = questionText.trim();
+      if (!q) return;
+
+      appendChatMessage('user', q);
+
+      const apiKey = STATE.settings.geminiKey.trim();
+      const workerUrl = STATE.settings.workerUrl.trim();
+
+      if (!apiKey && !workerUrl) {
+        appendChatMessage(
+          'error',
+          'ИИ-тренер не подключён: в настройках не указан бесплатный Gemini API-ключ или URL Cloudflare Worker. Я не имитирую ответы ИИ. Нажмите «Подключить API» выше, чтобы ввести свой ключ.'
+        );
+        return;
+      }
+
+      const loadingBubble = appendChatMessage('assistant', 'Анализирую позицию и формулирую ответ тренера...');
+
+      // Собираем компактный контекст только текущей позиции и расчётов Stockfish
+      const fen = STATE.game.fen();
+      const moveRec = STATE.currentPly > 0 ? STATE.history[STATE.currentPly - 1] : null;
+      const evalText = document.getElementById('sf-eval-pill').textContent;
+      const bestMoveText = document.getElementById('sf-best-move-label').textContent;
+      const pvText = document.getElementById('sf-pv-line').textContent;
+
+      const positionContext = [
+        `Текущий FEN: ${fen}`,
+        `Чей сейчас ход: ${STATE.game.turn() === 'w' ? 'Белые' : 'Чёрные'}`,
+        moveRec ? `Последний сыгранный ход: ${moveRec.sanRu} (${moveRec.color === 'w' ? 'Белые' : 'Чёрные'})` : 'Начальная позиция',
+        moveRec?.classification ? `Классификация хода: ${moveRec.classification.label}` : '',
+        `Оценка Stockfish: ${evalText}`,
+        `${bestMoveText}`,
+        `Главная линия (PV): ${pvText}`
+      ].filter(Boolean).join('\n');
+
+      const systemInstruction = `Ты — профессиональный шахматный тренер. Отвечай строго на русском языке, понятно, структурированно и без воды. Опирайся только на переданный FEN, реальную оценку Stockfish и главную вариантную линию (PV), не выдумывай несуществующие ходы. Объясняй тактику, планы в миттельшпиле/эндшпиле, безопасность короля и слабости позиции.`;
+
+      const payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Контекст шахматной позиции:\n${positionContext}\n\nВопрос ученика: ${q}` }]
+          }
+        ],
+        systemInstruction: {
+          parts: [{ text: systemInstruction }]
+        }
+      };
+
+      const endpoint = workerUrl
+        ? workerUrl
+        : `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          throw new Error(errData?.error?.message || `HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        const answer = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!answer) throw new Error('Пустой ответ от языковой модели.');
+
+        loadingBubble.textContent = answer;
+      } catch (err) {
+        loadingBubble.className = 'mr-4 bg-rose-950/60 border border-rose-500/40 rounded-2xl p-3 text-xs sm:text-sm text-rose-200 leading-relaxed';
+        loadingBubble.textContent = `Ошибка запроса к Gemini API: ${err.message}. Проверьте корректность API-ключа и подключение к интернету.`;
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 13. СОХРАНЕНИЕ В LOCALSTORAGE, ВКЛАДКИ И ВСПОМОГАТЕЛЬНЫЕ UI-СОБЫТИЯ
+     * =========================================================================
+     */
+    function saveAppState() {
+      try {
+        const snapshot = {
+          history: STATE.history,
+          currentPly: STATE.currentPly,
+          headers: STATE.headers,
+          playerSide: STATE.playerSide,
+          flipped: STATE.flipped,
+          settings: STATE.settings
+        };
+        localStorage.setItem('chess_coach_state_v1', JSON.stringify(snapshot));
+      } catch (e) {
+        console.warn('Не удалось сохранить состояние в localStorage:', e);
+      }
+    }
+
+    function loadAppState() {
+      try {
+        const raw = localStorage.getItem('chess_coach_state_v1');
+        if (!raw) return;
+        const data = JSON.parse(raw);
+        if (data.settings) STATE.settings = { ...STATE.settings, ...data.settings };
+        if (data.headers) STATE.headers = data.headers;
+        if (data.playerSide) STATE.playerSide = data.playerSide;
+        if (typeof data.flipped === 'boolean') STATE.flipped = data.flipped;
+        if (Array.isArray(data.history) && data.history.length > 0) {
+          STATE.history = data.history;
+          STATE.currentPly = Math.min(data.currentPly || 0, data.history.length);
+          const fen = STATE.currentPly === 0
+            ? STATE.history[0].fenBefore
+            : STATE.history[STATE.currentPly - 1].fenAfter;
+          STATE.game = new Chess(fen);
+          document.getElementById('game-subtitle').textContent = `${STATE.headers.White} — ${STATE.headers.Black}`;
+        }
+      } catch (e) {
+        console.warn('Ошибка восстановления из localStorage:', e);
+      }
+    }
+
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      const targetPanel = document.getElementById(`panel-${tabName}`);
+      if (targetPanel) targetPanel.classList.remove('hidden');
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        if (btn.dataset.tab === tabName) {
+          btn.className = 'tab-btn active-tab py-2.5 px-3 rounded-xl text-sm font-semibold bg-slate-800 text-white shadow transition';
+        } else {
+          btn.className = 'tab-btn py-2.5 px-3 rounded-xl text-sm font-semibold text-slate-400 hover:text-slate-200 transition';
+        }
+      });
+
+      document.querySelectorAll('.mob-tab-btn').forEach(btn => {
+        if (btn.dataset.tab === tabName) {
+          btn.className = 'mob-tab-btn active-mob-tab flex flex-col items-center justify-center py-1.5 rounded-xl text-emerald-400';
+        } else {
+          btn.className = 'mob-tab-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400';
+        }
+      });
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const styles = {
+        success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+        error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
+        info: 'bg-slate-900/95 border-slate-700 text-slate-200'
+      };
+      toast.className = `px-4 py-3 rounded-2xl border shadow-xl text-xs sm:text-sm font-medium backdrop-blur-md transition-all duration-300 ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    // Привязка всех кнопок интерфейса
+    document.querySelectorAll('[data-tab]').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    document.getElementById('btn-first').addEventListener('click', () => goToPly(0));
+    document.getElementById('btn-prev').addEventListener('click', () => goToPly(STATE.currentPly - 1));
+    document.getElementById('btn-next').addEventListener('click', () => goToPly(STATE.currentPly + 1));
+    document.getElementById('btn-last').addEventListener('click', () => goToPly(STATE.history.length));
+
+    document.getElementById('btn-flip').addEventListener('click', () => {
+      STATE.flipped = !STATE.flipped;
+      saveAppState();
+      renderBoard();
+    });
+
+    document.getElementById('btn-best-move').addEventListener('click', () => {
+      STATE.showBestArrow = !STATE.showBestArrow;
+      renderBestMoveArrow();
+      showToast(STATE.showBestArrow ? 'Стрелка лучшего хода включена' : 'Стрелка лучшего хода скрыта', 'info');
+    });
+
+    document.getElementById('btn-analyze-all').addEventListener('click', analyzeFullGame);
+    document.getElementById('btn-cancel-analysis').addEventListener('click', () => {
+      STATE.cancelAnalysisFlag = true;
+      stockfish.stop();
+    });
+
+    document.getElementById('btn-reset-board').addEventListener('click', () => {
+      STATE.game = new Chess();
+      STATE.history = [];
+      STATE.currentPly = 0;
+      STATE.selectedSquare = null;
+      STATE.legalTargets = [];
+      STATE.headers = { White: 'Белые', Black: 'Чёрные', Event: 'Новая партия', WhiteElo: '', BlackElo: '' };
+      document.getElementById('game-subtitle').textContent = 'Новая партия';
+      saveAppState();
+      renderBoard();
+      renderMovesList();
+      updateSummaryStats();
+      updateCoachPanel();
+      evaluateCurrentPositionLive();
+    });
+
+    document.getElementById('player-side-select').addEventListener('change', (e) => {
+      STATE.playerSide = e.target.value;
+      if (STATE.playerSide === 'b') STATE.flipped = true;
+      else if (STATE.playerSide === 'w') STATE.flipped = false;
+      saveAppState();
+      renderBoard();
+      updateSummaryStats();
+    });
+
+    document.getElementById('multi-game-select').addEventListener('change', (e) => {
+      const idx = parseInt(e.target.value, 10);
+      if (STATE.parsedGames[idx]) {
+        parseAndLoadSinglePgn(STATE.parsedGames[idx]);
+      }
+    });
+
+    document.getElementById('btn-load-pgn').addEventListener('click', () => {
+      const text = document.getElementById('pgn-textarea').value;
+      handleRawPgnInput(text);
+    });
+
+    document.getElementById('btn-clear-pgn').addEventListener('click', () => {
+      document.getElementById('pgn-textarea').value = '';
+      document.getElementById('pgn-error-box').classList.add('hidden');
+      document.getElementById('file-info-box').classList.add('hidden');
+    });
+
+    // Реальные встроенные примеры партий для быстрой проверки
+    document.getElementById('btn-load-sample-1').addEventListener('click', () => {
+      const sample1 = `[Event "Учебная партия: Тактические ошибки"]
+[Site "Chess Coach"]
+[White "Ученик"]
+[Black "Соперник"]
+[Result "0-1"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Nc3 Nf6 5. d3 d6 6. Bg5 h6 7. Bh4 g5 8. Bg3 Bg4 9. h3 Bh5 10. Nd5 Nxd5 11. Bxd5 Nd4 12. c3 Nxf3+ 13. gxf3 c6 14. Bb3 Qf6 15. Qd2 Qxf3 16. Rg1 O-O-O 17. Bd1 Qxd1+ 18. Rxd1 Bxd1 19. Qxd1 0-1`;
+      document.getElementById('pgn-textarea').value = sample1;
+      handleRawPgnInput(sample1);
+    });
+
+    document.getElementById('btn-load-sample-2').addEventListener('click', () => {
+      const sample2 = `[Event "Оперная партия в Париже"]
+[Site "Париж"]
+[Date "1858.11.02"]
+[White "Пол Морфи"]
+[Black "Герцог Карл Брауншвейгский и граф Изуар"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
+      document.getElementById('pgn-textarea').value = sample2;
+      handleRawPgnInput(sample2);
+    });
+
+    // Модальное окно настроек
+    const settingsModal = document.getElementById('settings-modal');
+    const openSettings = () => {
+      document.getElementById('setting-depth').value = STATE.settings.depth;
+      document.getElementById('setting-depth-val').textContent = STATE.settings.depth;
+      document.getElementById('setting-movetime').value = STATE.settings.movetime;
+      document.getElementById('setting-movetime-val').textContent = `${STATE.settings.movetime} мс`;
+      document.getElementById('setting-gemini-key').value = STATE.settings.geminiKey;
+      document.getElementById('setting-worker-url').value = STATE.settings.workerUrl;
+      settingsModal.classList.remove('hidden');
+    };
+
+    document.getElementById('btn-open-settings').addEventListener('click', openSettings);
+    document.getElementById('btn-chat-open-settings').addEventListener('click', openSettings);
+    document.getElementById('btn-close-settings').addEventListener('click', () => settingsModal.classList.add('hidden'));
+
+    document.getElementById('setting-depth').addEventListener('input', (e) => {
+      document.getElementById('setting-depth-val').textContent = e.target.value;
+    });
+    document.getElementById('setting-movetime').addEventListener('input', (e) => {
+      document.getElementById('setting-movetime-val').textContent = `${e.target.value} мс`;
+    });
+
+    document.getElementById('btn-save-settings').addEventListener('click', () => {
+      STATE.settings.depth = parseInt(document.getElementById('setting-depth').value, 10);
+      STATE.settings.movetime = parseInt(document.getElementById('setting-movetime').value, 10);
+      STATE.settings.geminiKey = document.getElementById('setting-gemini-key').value.trim();
+      STATE.settings.workerUrl = document.getElementById('setting-worker-url').value.trim();
+
+      saveAppState();
+      updateAiStatusUI();
+      settingsModal.classList.add('hidden');
+      showToast('Настройки сохранены', 'success');
+      evaluateCurrentPositionLive();
+    });
+
+    // Чат с тренером
+    document.getElementById('chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const val = input.value;
+      input.value = '';
+      sendChatQuestion(val);
+    });
+
+    document.querySelectorAll('.quick-prompt').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sendChatQuestion(btn.textContent.trim());
+      });
+    });
+
+    document.getElementById('btn-ask-ai-about-move').addEventListener('click', () => {
+      switchTab('chat');
+      const moveRec = STATE.currentPly > 0 ? STATE.history[STATE.currentPly - 1] : null;
+      const prompt = moveRec
+        ? `Объясни подробно как тренер мой ход ${moveRec.sanRu} в этой позиции и какой план здесь сильнейший.`
+        : 'Объясни текущую позицию как шахматный тренер и подскажи план игры.';
+      sendChatQuestion(prompt);
+    });
+
+    // Поддержка клавиш влево/вправо на десктопе
+    document.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft') goToPly(STATE.currentPly - 1);
+      else if (e.key === 'ArrowRight') goToPly(STATE.currentPly + 1);
+    });
+
+    /**
+     * =========================================================================
+     * 14. СТАРТ ПРИЛОЖЕНИЯ
+     * =========================================================================
+     */
+    window.addEventListener('load', async () => {
+      loadAppState();
+      document.getElementById('player-side-select').value = STATE.playerSide;
+      updateAiStatusUI();
+      renderBoard();
+      renderMovesList();
+      updateSummaryStats();
+      updateCoachPanel();
+
+      await stockfish.init();
+      evaluateCurrentPositionLive();
+    });
+  </script>
+</body>
+</html>
